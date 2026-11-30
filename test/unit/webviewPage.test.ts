@@ -443,3 +443,42 @@ describe('chat view page', () => {
     await expect.poll(() => page.locator('.copy').textContent()).toBe('Copied ✓');
   });
 });
+
+describe('steering while the agent works', () => {
+  it('queues a message with Ctrl+Enter or Queue while the agent works, and shows it with Edit and Remove', async () => {
+    await send({ type: 'state', state: viewState([], true) });
+    await page.click('#prompt');
+    expect(await page.getAttribute('#prompt', 'placeholder')).toMatch(/Steer the agent/);
+    // With nothing typed there is only Stop; typing adds Queue next to it.
+    expect(await page.getByRole('button', { name: 'Queue', exact: true }).count()).toBe(0);
+    await page.keyboard.type('use tabs');
+    await expect.poll(() => page.getByRole('button', { name: 'Queue', exact: true }).count()).toBe(1);
+    expect(await page.getByRole('button', { name: 'Stop' }).count()).toBe(1);
+    await page.keyboard.press('Control+Enter');
+    expect(await posted('send')).toEqual([{ type: 'send', text: 'use tabs' }]);
+    expect(await page.inputValue('#prompt')).toBe('');
+    expect(await posted('stop')).toEqual([]);
+
+    await send({ type: 'state', state: { ...viewState([], true), queued: [{ id: 'q1', text: 'use tabs' }] } });
+    await page.waitForSelector('.queued');
+    expect(await page.textContent('.queued')).toMatch(/use tabs.*Sent to the agent before its next step\./s);
+    await page.getByRole('button', { name: 'Edit' }).click();
+    await page.getByRole('button', { name: 'Remove queued message: use tabs' }).click();
+    expect(await posted('unqueue')).toEqual([
+      { type: 'unqueue', id: 'q1', edit: true },
+      { type: 'unqueue', id: 'q1', edit: false },
+    ]);
+  });
+
+  it('says a queued message waits for an open approval, and does not queue commands', async () => {
+    await send({ type: 'state', state: { ...viewState([approval('t9')], true), queued: [{ id: 'q1', text: 'stop editing a.txt' }] } });
+    await page.waitForSelector('.queued');
+    expect(await page.textContent('.queued-note')).toBe('Sent once you answer the request above.');
+    await page.click('#prompt');
+    await page.keyboard.type('/compact');
+    await page.keyboard.press('Control+Enter');
+    expect(await posted('send')).toEqual([]);
+    expect(await page.textContent('.composer .hint')).toBe('Commands work once the agent stops');
+    expect(await page.getByRole('button', { name: 'Queue', exact: true }).isDisabled()).toBe(true);
+  });
+});

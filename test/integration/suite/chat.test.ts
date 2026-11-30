@@ -240,6 +240,53 @@ describe('OWUI Agent chat (integration)', () => {
     await configure({ baseUrl: mock.baseUrl });
   });
 
+  it('queues messages sent while the agent works, and gives text back instead of losing it', async () => {
+    // What the extension puts back in the message box, seen by wrapping the view's listener for this test.
+    type Listener = { insertText(text: string): void };
+    const holder = api.controller as unknown as { listener: Listener | undefined };
+    const original = holder.listener!;
+    const given: string[] = [];
+    holder.listener = { ...original, insertText: (text) => given.push(text) };
+    const waitUntil = async (ok: () => boolean) => {
+      for (let waited = 0; !ok() && waited < 10_000; waited += 25) await new Promise((r) => setTimeout(r, 25));
+    };
+    try {
+      // Queued while a reply streams; Edit takes one back into the message box.
+      mock.enqueue({ kind: 'sse', chunks: sseChunks({ content: 'working on it' }), headersDelayMs: 600 }, { kind: 'sse', chunks: sseChunks({ content: 'steered' }) });
+      const done = api.controller.send('start');
+      await waitUntil(() => api.controller.viewState().busy);
+      await api.controller.send('/src/a.ts is the file');
+      await api.controller.send('take me back');
+      await api.controller.send('/compact');
+      const queued = api.controller.viewState().queued ?? [];
+      assert.deepEqual(queued.map((q) => q.text), ['/src/a.ts is the file', 'take me back']);
+      api.controller.unqueue(queued[1]!.id, true);
+      assert.deepEqual(given, ['take me back']);
+      await done;
+      assert.equal(last('assistant').text, 'steered');
+      assert.match(String(sentMessages(mock.chatRequests().length - 1).at(-1)!.content), /\/src\/a\.ts is the file$/);
+
+      // During a /compact there is no run to queue for: the text comes back.
+      mock.enqueue({ kind: 'sse', chunks: sseChunks({ content: '- summary' }), headersDelayMs: 600 });
+      const compacting = api.controller.send('/compact');
+      await waitUntil(() => api.controller.viewState().busy);
+      await api.controller.send('sent while compacting');
+      await compacting;
+      assert.deepEqual(given, ['take me back', 'sent while compacting']);
+
+      // New session while a message is queued: it comes back too.
+      mock.enqueue({ kind: 'sse', chunks: sseChunks({ content: 'slow' }), headersDelayMs: 2000 });
+      const slow = api.controller.send('slow one');
+      await waitUntil(() => api.controller.viewState().busy);
+      await api.controller.send('do not lose me');
+      api.controller.newSession();
+      await slow;
+      assert.deepEqual(given, ['take me back', 'sent while compacting', 'do not lose me']);
+    } finally {
+      holder.listener = original;
+    }
+  });
+
   it('stores the API key only in SecretStorage, never in settings', () => {
     const all = JSON.stringify(vscode.workspace.getConfiguration('owuiAgent'));
     assert.ok(!all.includes(KEY));

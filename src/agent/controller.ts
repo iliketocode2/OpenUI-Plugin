@@ -24,6 +24,7 @@ import type { StreamDelta } from '../owui/streamAssembler';
 import { toolOutputChars } from '../owui/tokens';
 import type { Usage } from '../owui/types';
 import type { AgentMode, ApprovalDecision, ConnectionView, HistoryEntry, ModelView, RewindScope, SovereigntyLevel, ToolCardUpdate, ViewState, WarmUpView, WebStatusView } from '../shared/protocol';
+import { isCommand } from '../shared/commands';
 import { scratchRoot } from '../storage/scratchpad';
 import type { ToolRegistry } from '../tools/registry';
 import { ProcessManager } from '../tools/shell/processManager';
@@ -59,6 +60,8 @@ export interface ControllerListener {
   delta(id: string, delta: StreamDelta): void;
   toolUpdate(id: string, patch: ToolCardUpdate): void;
   history(entries: HistoryEntry[], query: string): void;
+  /** Puts text in the message box (queued messages a run ended without delivering, one taken back to edit). */
+  insertText(text: string): void;
 }
 
 export interface ControllerDeps {
@@ -294,6 +297,13 @@ export class AgentController implements vscode.Disposable {
   }
 
   async send(text: string): Promise<void> {
+    // While the agent works, a message waits for its next step instead (see AgentSession.enqueue). Commands are not
+    // messages: they only act on an idle session. When nothing can take it (a /compact is running, not a run), the
+    // text goes back to the message box rather than being lost.
+    if (this.session.busy) {
+      if (!isCommand(text) && !this.session.enqueue(text)) this.listener?.insertText(text);
+      return;
+    }
     if (text.trim() === '/compact') {
       await this.compact();
       return;
@@ -311,6 +321,12 @@ export class AgentController implements vscode.Disposable {
     // A failed warm-up only matters until the user sends: the request either works or shows its own error.
     if (this.warmState?.status === 'failed') this.warmState = undefined;
     await this.session.send(text, ctx);
+  }
+
+  /** Takes a queued message back; with `edit`, its text goes back in the message box. */
+  unqueue(id: string, edit: boolean): void {
+    const text = this.session.unqueue(id);
+    if (text && edit) this.listener?.insertText(text);
   }
 
   async resume(): Promise<void> {
@@ -561,6 +577,7 @@ export class AgentController implements vscode.Disposable {
       busy: this.session.busy,
       mode: this.mode,
       transcript: this.session.transcript,
+      ...(this.session.queued.length ? { queued: this.session.queued.map((q) => ({ ...q })) } : {}),
       todos: this.session.todos,
       ...(this.session.todosStale ? { todosStale: true } : {}),
       sovereignty: sovereignty(selected),
@@ -768,6 +785,9 @@ export class AgentController implements vscode.Disposable {
           this.listener?.toolUpdate(itemId, patch);
         },
         usage: (model, usage) => this.recordTotals(model, usage),
+        // The message box is the view's, not the session's: text the user typed goes back there even when it was
+        // queued in a session that was then replaced (New session, deleting the current one).
+        unsent: (text) => this.listener?.insertText(text),
       },
       id,
     );

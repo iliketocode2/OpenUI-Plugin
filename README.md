@@ -73,13 +73,14 @@ code --install-extension owui-agent-*.vsix
 ## Features
 
 - **A full agent loop**: reads, searches (ripgrep) and edits files, runs commands in Git Bash, PowerShell, cmd, bash or zsh, manages dev servers, views images, keeps a task list and asks you questions.
+- **Steer while it works**: send a message while the agent is busy, without stopping it. It waits above the message box, where you can edit or remove it, and reaches the agent before its next step.
 - **Four permission modes**: Plan (read-only), Ask before edits (the default), Auto-accept edits, and Auto-accept with a review of every changed file at the end.
 - **Project memory and skills**: loads `AGENTS.md` and `.owui/memory/` at the start of each session; skills are folders with a `SKILL.md` that the model loads when relevant.
 - **Smart context**: compacts long conversations automatically or with `/compact`, and detects when the server cut a prompt short.
 - **Local browser** *(opt-in)*: opens your dev server in your own Chrome or Edge to take screenshots, read the page and console, click and type. Local dev servers only.
 - **Private web search** *(opt-in)*: through your Open WebUI, ideally backed by your own SearXNG. You approve every query.
 - **History**: search, resume, rename and export past conversations (Markdown or JSON).
-- **Accessible**: follows your theme, including high contrast, and works fully from the keyboard: `Ctrl+Enter` sends, `Up`/`Down` recall earlier messages, `Esc` stops, and `Ctrl+Shift+Alt+K` (`Cmd+Alt+K` on macOS) adds the selection to the chat.
+- **Accessible**: follows your theme, including high contrast, and works fully from the keyboard: `Ctrl+Enter` sends (or queues while the agent works), `Up`/`Down` recall earlier messages, `Esc` stops, and `Ctrl+Shift+Alt+K` (`Cmd+Alt+K` on macOS) adds the selection to the chat.
 
 <details>
 <summary>Permission modes in detail</summary>

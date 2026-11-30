@@ -1,7 +1,8 @@
 import { render, type RefObject } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'preact/hooks';
+import { isCommand } from '../../src/shared/commands';
 import { SOVEREIGNTY_NOTICE } from '../../src/shared/notice';
-import type { AgentMode, HistoryEntry, ToWebview, TranscriptItem, ViewState } from '../../src/shared/protocol';
+import type { AgentMode, HistoryEntry, QueuedMessage, ToWebview, TranscriptItem, ViewState } from '../../src/shared/protocol';
 import { post, vscode } from './api';
 import { renderMarkdown } from './markdown';
 import { HistoryPanel } from './History';
@@ -77,6 +78,16 @@ function App() {
   useEffect(() => {
     if (waiting) setAnnouncement('The agent is waiting for your input.');
   }, [waiting]);
+  // Queued messages appear and disappear without focus moving, so say what happened to them.
+  const queuedCount = state?.queued?.length ?? 0;
+  const userCount = state?.transcript.filter((t) => t.kind === 'user').length ?? 0;
+  const prevQueue = useRef({ queued: queuedCount, users: userCount });
+  useEffect(() => {
+    const prev = prevQueue.current;
+    if (queuedCount > prev.queued) setAnnouncement('Message queued. The agent gets it before its next step.');
+    else if (queuedCount < prev.queued && userCount > prev.users) setAnnouncement('Your queued message was sent to the agent.');
+    prevQueue.current = { queued: queuedCount, users: userCount };
+  }, [queuedCount, userCount]);
   useEffect(() => {
     if (busy && !prevBusy.current) setAnnouncement('Agent is working.');
     if (!busy && prevBusy.current) {
@@ -106,6 +117,8 @@ function App() {
       <TodoPanel todos={state.todos} stale={!!state.todosStale && !busy} />
       <Composer
         busy={busy}
+        queued={state.queued ?? []}
+        waitingForYou={busy && state.transcript.some((t) => (t.kind === 'tool' && t.status === 'awaiting-approval') || (t.kind === 'question' && t.status === 'open'))}
         disabled={!state.selectedModel}
         warming={state.warmUp?.status === 'warming'}
         mode={state.mode}
@@ -511,6 +524,8 @@ const MODES: { id: AgentMode; label: string; hint: string }[] = [
 
 function Composer({
   busy,
+  queued,
+  waitingForYou,
   disabled,
   warming,
   mode,
@@ -519,6 +534,10 @@ function Composer({
   insertRef,
 }: {
   busy: boolean;
+  /** Messages sent while the agent works, delivered before its next step. */
+  queued: QueuedMessage[];
+  /** An approval or question is open, so the agent's next step waits for the user's answer first. */
+  waitingForYou: boolean;
   disabled: boolean;
   warming: boolean;
   mode: AgentMode;
@@ -546,8 +565,10 @@ function Composer({
     inputRef.current?.focus();
   };
   const currentMode = MODES.find((m) => m.id === mode) ?? MODES[0]!;
+  // While the agent works, sending queues the message for its next step; commands only work when it is idle.
+  const command = isCommand(text);
   const send = () => {
-    if (busy || disabled || !text.trim()) return;
+    if (disabled || !text.trim() || (busy && command)) return;
     post({ type: 'send', text });
     // Resending a recalled message keeps the draft typed before Up, one entry below it.
     const shown = recall.current;
@@ -581,6 +602,40 @@ function Composer({
   };
   return (
     <footer class="composer">
+      {queued.length > 0 && (
+        <div class="queued">
+          <ul class="queued-list" aria-label="Queued messages">
+            {queued.map((q) => (
+              <li key={q.id} class="queued-item">
+                <span class="queued-text" title={q.text}>
+                  {q.text}
+                </span>
+                <button
+                  class="btn btn-small btn-secondary"
+                  title="Take it back into the message box"
+                  aria-label={`Edit queued message: ${q.text.slice(0, 60)}`}
+                  onClick={() => post({ type: 'unqueue', id: q.id, edit: true })}
+                >
+                  Edit
+                </button>
+                <button
+                  class="btn btn-small btn-secondary"
+                  title="Don't send it"
+                  aria-label={`Remove queued message: ${q.text.slice(0, 60)}`}
+                  onClick={() => {
+                    post({ type: 'unqueue', id: q.id, edit: false });
+                    // The button goes away with the message; keep the keyboard in the composer, not on the page body.
+                    inputRef.current?.focus();
+                  }}
+                >
+                  Remove
+                </button>
+              </li>
+            ))}
+          </ul>
+          <p class="queued-note">{waitingForYou ? 'Sent once you answer the request above.' : 'Sent to the agent before its next step.'}</p>
+        </div>
+      )}
       <label class="sr-only" for="prompt">
         Message
       </label>
@@ -592,6 +647,8 @@ function Composer({
         placeholder={
           disabled
             ? 'No model to send to yet. Connect to Open WebUI and pick a model above.'
+            : busy
+            ? 'Steer the agent: your message is sent before its next step (Ctrl+Enter). Esc stops it.'
             : warming
             ? 'The model is loading. You can send now; the reply starts once it has loaded.'
             : 'Ask anything (Ctrl+Enter to send, /plan to plan first, /compact to shrink the context)'
@@ -617,14 +674,15 @@ function Composer({
             </option>
           ))}
         </select>
-        <span class="hint">{busy ? 'Esc to stop' : 'Ctrl+Enter to send'}</span>
-        {busy ? (
+        <span class="hint">{busy ? (command ? 'Commands work once the agent stops' : 'Ctrl+Enter to queue, Esc to stop') : 'Ctrl+Enter to send'}</span>
+        {busy && (
           <button class="btn btn-danger" onClick={() => post({ type: 'stop' })}>
             Stop
           </button>
-        ) : (
-          <button class="btn" onClick={send} disabled={disabled || !text.trim()}>
-            Send
+        )}
+        {(!busy || text.trim()) && (
+          <button class="btn" onClick={send} disabled={disabled || !text.trim() || (busy && command)} title={busy ? 'Sent to the agent before its next step, without stopping it' : undefined}>
+            {busy ? 'Queue' : 'Send'}
           </button>
         )}
       </div>

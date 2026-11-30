@@ -152,6 +152,11 @@ export interface WarmUpView {
   error?: string;
 }
 
+export interface QueuedMessage {
+  id: string;
+  text: string;
+}
+
 export interface ViewState {
   sessionId: string;
   connection: ConnectionView;
@@ -160,6 +165,8 @@ export interface ViewState {
   busy: boolean;
   mode: AgentMode;
   transcript: TranscriptItem[];
+  /** Messages the user sent while the agent works, waiting for its next step. */
+  queued?: QueuedMessage[];
   todos: TodoItem[];
   /** The agent finished without completing or updating the list. */
   todosStale?: boolean;
@@ -186,6 +193,8 @@ export type FromWebview =
   | { type: 'ready' }
   | { type: 'send'; text: string }
   | { type: 'stop' }
+  /** Takes back a queued message; with edit, its text returns to the message box. */
+  | { type: 'unqueue'; id: string; edit: boolean }
   | { type: 'selectModel'; id: string }
   | { type: 'setModelLocal'; id: string; local: boolean }
   | { type: 'setModelThinking'; id: string; thinking: boolean }

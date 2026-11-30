@@ -56,6 +56,8 @@ export interface Harness {
   diffs: DiffStore;
   setMode(mode: AgentMode): void;
   createdDirs: string[];
+  /** Text a run gave back to the message box (queued messages it ended without delivering). */
+  unsent: string[];
   cleanup(): Promise<void>;
 }
 
@@ -87,6 +89,7 @@ export async function createHarness(opts: HarnessOptions): Promise<Harness> {
   const diffs = new DiffStore();
   const modeHistory: AgentMode[] = [];
   const createdDirs: string[] = [];
+  const unsent: string[] = [];
   const session: AgentSession = new AgentSession(
     {
       client,
@@ -124,6 +127,7 @@ export async function createHarness(opts: HarnessOptions): Promise<Harness> {
       delta: () => undefined,
       toolUpdate: () => undefined,
       usage: () => undefined,
+      unsent: (text) => unsent.push(text),
     },
   );
   const model = resolveModel({ id: opts.modelId ?? 'mock-model', name: opts.modelId ?? 'Mock Model', contextSize: opts.contextSize ?? 32768, vision: opts.vision ?? false }, opts.override);
@@ -165,6 +169,7 @@ export async function createHarness(opts: HarnessOptions): Promise<Harness> {
     modeHistory,
     diffs,
     createdDirs,
+    unsent,
     setMode: (m: AgentMode) => {
       mode = m;
       modeHistory.push(m);

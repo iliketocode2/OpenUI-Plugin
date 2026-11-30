@@ -39,7 +39,7 @@ What the extension cannot guarantee:
 - **Context management.** The context size (16k by default, or what you or Open WebUI set) is sent to Ollama as `num_ctx` with every request, so the model always runs with the size the extension plans for. Token usage is tracked per model. Prompts that would not fit are compacted automatically (old tool output first, then a model-written summary, and as a last resort the newest tool output is shortened), or on demand with `/compact`. Truncation by the server is detected and reported.
 - **Fast on slow hardware.** The instructions and tool list stay byte-identical for the whole session (the task list, permission mode and memory updates go into the conversation instead), so Ollama can reuse its prompt cache instead of re-reading the conversation on every step.
 - **History.** Conversations are saved locally. Search, resume, rename, delete and export them (Markdown or JSON) from the History view.
-- **Accessible, theme-aware UI.** Follows your VS Code theme (light, dark, high contrast) and is fully keyboard accessible: `Ctrl+Enter` sends, `Up`/`Down` recall earlier messages, `Esc` stops, and **OWUI Agent: Add Selection to Chat** is bound to `Ctrl+Shift+Alt+K` (`Cmd+Alt+K` on macOS).
+- **Accessible, theme-aware UI.** Follows your VS Code theme (light, dark, high contrast) and is fully keyboard accessible: `Ctrl+Enter` sends (or queues a message for the agent's next step while it works), `Up`/`Down` recall earlier messages, `Esc` stops, and **OWUI Agent: Add Selection to Chat** is bound to `Ctrl+Shift+Alt+K` (`Cmd+Alt+K` on macOS).
 
 ## Requirements
 

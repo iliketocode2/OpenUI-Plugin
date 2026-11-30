@@ -44,6 +44,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         this.schedule();
       },
       history: (entries, query) => this.postWhenReady({ type: 'history', entries, query }),
+      insertText: (text) => this.postWhenReady({ type: 'insertText', text }),
     });
   }
 
@@ -110,6 +111,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         return;
       case 'stop':
         this.controller.stop();
+        return;
+      case 'unqueue':
+        this.controller.unqueue(String(m.id), m.edit === true);
         return;
       case 'retry':
       case 'continue':

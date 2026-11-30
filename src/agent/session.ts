@@ -47,6 +47,8 @@ export interface SessionEvents {
   delta(id: string, delta: StreamDelta): void;
   toolUpdate(id: string, patch: ToolCardUpdate): void;
   usage(model: ResolvedModel, usage: Usage | null): void;
+  /** Messages the user queued that a run ended without delivering, to put back in the message box. */
+  unsent?(text: string): void;
 }
 
 export interface AgentEnv {
@@ -112,6 +114,10 @@ const MIN_SAMPLE_TOKENS = 500;
 
 export class AgentSession {
   readonly transcript: TranscriptItem[] = [];
+  /** Messages the user sent while the agent worked, oldest first, waiting for the next model request. */
+  readonly queued: { id: string; text: string }[] = [];
+  /** A run is going (not just a compaction), so a message sent now can be queued for it. */
+  private running = false;
   todos: TodoItem[] = [];
   /** The last run ended with unfinished items that the agent did not update: the list may no longer be accurate. */
   todosStale = false;
@@ -276,20 +282,54 @@ export class AgentSession {
     if (this.busy) return;
     const trimmed = text.trim();
     if (!trimmed) return;
+    this.controller = new AbortController();
+    this.startRequest(trimmed, ctx);
+    await this.run(ctx);
+  }
+
+  /** Adds a message the user sent while the agent works. It is delivered before the agent's next model request (see
+   * run), so the user can steer without stopping. Returns false when no run is going (send it instead). */
+  enqueue(text: string): boolean {
+    const trimmed = text.trim();
+    if (!this.running || !trimmed) return false;
+    this.queued.push({ id: randomUUID(), text: trimmed });
+    this.events.changed();
+    return true;
+  }
+
+  /** Takes a queued message back before it is delivered; returns its text, or undefined if it was already sent. */
+  unqueue(id: string): string | undefined {
+    const i = this.queued.findIndex((q) => q.id === id);
+    if (i === -1) return undefined;
+    const [q] = this.queued.splice(i, 1);
+    this.events.changed();
+    return q!.text;
+  }
+
+  /** A new request from the user: a message with its own checkpoint (so Rewind works on it) and run summary. */
+  private startRequest(text: string, ctx: RunContext, wireText = text): void {
     const id = randomUUID();
     this.turnStarts.set(id, { wire: this.wire.length, transcript: this.transcript.length });
-    const user: Extract<TranscriptItem, { kind: 'user' }> = { id, kind: 'user', text: trimmed, ts: Date.now() };
+    const user: Extract<TranscriptItem, { kind: 'user' }> = { id, kind: 'user', text, ts: Date.now() };
     this.requestStart = this.transcript.length;
     this.transcript.push(user);
-    this.controller = new AbortController();
-    this.events.changed();
-    const cp = this.env.checkpoints.begin(trimmed);
+    const cp = this.env.checkpoints.begin(text);
     user.checkpoint = cp.id;
     this.runCheckpoint = cp.id;
-    this.wire.push({ role: 'user', content: this.withNotes(trimmed, ctx.mode()) });
+    this.wire.push({ role: 'user', content: this.withNotes(wireText, ctx.mode()) });
     this.lastCallKey = '';
     this.repeatCount = 0;
-    await this.run(ctx);
+    this.events.changed();
+  }
+
+  /** Delivers the queued messages as one request, closing the summary of the request the agent was working on. */
+  private deliverQueued(ctx: RunContext): void {
+    const texts = this.queued.splice(0).map((q) => q.text);
+    if (!texts.length) return;
+    this.pushSummary();
+    const text = texts.join('\n\n');
+    // The model sees why a new message arrives in the middle of its work, and that it changes what to do next.
+    this.startRequest(text, ctx, `[The user sent this while you were working. Take it into account from now on; it may change or replace the task.]\n\n${text}`);
   }
 
   async resume(ctx: RunContext): Promise<void> {
@@ -575,9 +615,20 @@ export class AgentSession {
     // The agent is working on the list again; it only counts as stale if this run also leaves it unfinished.
     this.todosStale = false;
     let askedAgain = false;
+    this.running = true;
+    // A review at the end covers the whole run, also what the agent changed before a steering message started a new
+    // request (and a new checkpoint): reverting a file then gives back its state from before the run.
+    const reviewFrom = this.runCheckpoint;
     try {
       for (let iteration = 0; ; iteration++) {
         if (signal.aborted) break;
+        // Messages the user sent while the agent worked go in before the next model request: they are new
+        // instructions, so the step count starts again.
+        if (this.queued.length) {
+          this.deliverQueued(ctx);
+          iteration = 0;
+          askedAgain = false;
+        }
         if (iteration >= ctx.maxIterations) {
           this.pushError(`Paused after ${ctx.maxIterations} steps so you can check on it. Continue lets the agent carry on, or send new instructions.`, 'continue');
           break;
@@ -586,7 +637,8 @@ export class AgentSession {
         // An empty reply is usually the model running out of room when the context is nearly full, and sometimes a
         // fluke. Ask once more, after compacting if the context was crowded, instead of leaving the user to resend.
         if (turn?.empty && !signal.aborted) {
-          if (askedAgain) {
+          // A message the user queued meanwhile is a better next try than giving up.
+          if (askedAgain && !this.queued.length) {
             this.pushWarning(
               'The model returned an empty reply again. Try rephrasing the request, start a new session, or raise the context size by clicking the context meter.',
             );
@@ -604,14 +656,28 @@ export class AgentSession {
         }
         // Only two empty replies in a row end the run; one much later gets its own retry.
         askedAgain = false;
-        if (!turn || !turn.calls.length) break;
+        // A failed request ends the run; what the user queued goes back to them (below) rather than into a retry loop.
+        if (!turn) break;
+        // The agent finished: a queued message is what to do next.
+        if (!turn.calls.length) {
+          if (this.queued.length) continue;
+          break;
+        }
         const proceed = await this.executeCalls(turn.calls, ctx, signal);
-        if (!proceed) break;
+        // The user denied an action without saying why ("wait for instructions"): a queued message is those instructions.
+        if (!proceed && !this.queued.length) break;
       }
     } finally {
+      this.running = false;
       for (const resolve of this.approvals.values()) resolve({ decision: 'deny' });
       for (const resolve of this.questions.values()) resolve(undefined);
       this.controller = undefined;
+      // Stopped or failed before the queued messages could go in: give them back instead of losing them.
+      const unsent = this.queued.splice(0).map((q) => q.text);
+      if (unsent.length) {
+        this.pushNotice(`The run ended before your queued message${unsent.length === 1 ? ' was' : 's were'} delivered, so ${unsent.length === 1 ? 'it is' : 'they are'} back in the message box.`);
+        this.events.unsent?.(unsent.join('\n\n'));
+      }
       const st = this.runStats;
       if (st.turns) {
         log.info(
@@ -621,7 +687,7 @@ export class AgentSession {
       }
       this.pushSummary();
       if (this.todos.some((t) => t.status !== 'completed')) this.todosStale = true;
-      if (ctx.mode() === 'review') this.pushReview();
+      if (ctx.mode() === 'review') this.pushReview(reviewFrom);
       this.events.changed();
     }
   }
@@ -645,8 +711,8 @@ export class AgentSession {
     if (summary) this.transcript.push({ id: randomUUID(), kind: 'summary', ts: Date.now(), ...summary });
   }
 
-  private pushReview(): void {
-    const cpId = this.runCheckpoint;
+  private pushReview(from: string | undefined): void {
+    const cpId = from ?? this.runCheckpoint;
     if (!cpId) return;
     const reviewed = new Set(this.transcript.flatMap((t) => (t.kind === 'review' && t.checkpoint === cpId ? t.files.map((f) => f.absolute) : [])));
     const changes = this.env.checkpoints.agentChangesSince(cpId).filter((c) => c.action !== 'skip' && !reviewed.has(c.absolute));
