@@ -10,7 +10,8 @@
 
 <p align="center">
   <a href="https://github.com/iliketocode2/OpenUI-Plugin/actions/workflows/ci.yml"><img src="https://github.com/iliketocode2/OpenUI-Plugin/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"/></a>
-  <a href="https://github.com/iliketocode2/OpenUI-Plugin/releases/latest"><img src="https://img.shields.io/github/v/release/iliketocode2/OpenUI-Plugin?label=release" alt="Latest release"/></a>
+  <a href="https://marketplace.visualstudio.com/items?itemName=iliketocode2.owui-agent"><img src="https://img.shields.io/badge/VS%20Code%20Marketplace-install-2f8cff" alt="Install from the VS Code Marketplace"/></a>
+  <a href="https://open-vsx.org/extension/iliketocode2/owui-agent"><img src="https://img.shields.io/open-vsx/v/iliketocode2/owui-agent?label=Open%20VSX" alt="Open VSX version"/></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"/></a>
   <a href="#privacy-and-safety"><img src="https://img.shields.io/badge/telemetry-none-2ea043" alt="Telemetry: none"/></a>
 </p>
@@ -47,7 +48,7 @@
 
 You need VS Code 1.96 or newer and an [Open WebUI](https://docs.openwebui.com) server with an API key.
 
-1. **Install** OWUI Agent from the Extensions view (search `iliketocode2.owui-agent`), or run:
+1. **Install** OWUI Agent from the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=iliketocode2.owui-agent) or, for VSCodium and other Open VSX editors, from [Open VSX](https://open-vsx.org/extension/iliketocode2/owui-agent). You can also search `iliketocode2.owui-agent` in the Extensions view, or run:
    ```bash
    code --install-extension iliketocode2.owui-agent
    ```
