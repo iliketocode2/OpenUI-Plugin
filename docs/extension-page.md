@@ -6,7 +6,7 @@ An autonomous coding agent for VS Code whose only model backend is **your own Op
 
 Full installation and server setup: [docs/SETUP.md](https://github.com/iliketocode2/OpenUI-Plugin/blob/main/docs/SETUP.md). Source, releases and issues: [github.com/iliketocode2/OpenUI-Plugin](https://github.com/iliketocode2/OpenUI-Plugin). OWUI Agent is open source under the [MIT license](https://github.com/iliketocode2/OpenUI-Plugin/blob/main/LICENSE).
 
-![The OWUI Agent chat view in VS Code's sidebar. The agent has read src/server.ts, added a /health route and written a test, and now asks "Run this command?" for npm test, with Allow, Always allow, Deny and Deny with feedback buttons. A task list below shows two tasks done and one in progress.](https://raw.githubusercontent.com/iliketocode2/OpenUI-Plugin/main/assets/chat-light.png)
+![The OWUI Agent chat view in VS Code's sidebar. The agent has read src/server.ts, added a /health route and written a test, and now asks "Run this command?" for npm test, with Allow, Always allow, Deny and Deny with feedback buttons. A task list below shows two tasks done and one in progress.](https://raw.githubusercontent.com/iliketocode2/OpenUI-Plugin/main/assets/shot-approve-light.png)
 
 ## Data sovereignty
 
