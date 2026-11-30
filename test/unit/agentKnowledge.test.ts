@@ -113,7 +113,7 @@ describe('automatic compaction', () => {
   const longAnswer = (i: number) => `Step ${i}: ${'lorem ipsum dolor sit amet '.repeat(220)}`;
 
   it('summarizes older turns before a request that would not fit, then continues', async () => {
-    const t = await harness({ override: { contextSize: 14000 } });
+    const t = await harness({ override: { contextSize: 14560 } });
     for (let i = 0; i < 4; i++) {
       mock.enqueue(say(longAnswer(i)));
       await t.session.send(`question ${i}`, t.ctx);
@@ -134,10 +134,10 @@ describe('automatic compaction', () => {
   });
 
   it('plans with the token counts the server reports, not only with characters', async () => {
-    const t = await harness({ override: { contextSize: 13000 } });
+    const t = await harness({ override: { contextSize: 13830 } });
     // The server counts about 1.5 times the character-based estimate for the first request, so the conversation
     // needs compacting two questions earlier than in the test above, where usage is never reported.
-    mock.enqueue({ kind: 'sse', chunks: sseChunks({ content: longAnswer(0), usage: { prompt_tokens: 5000, completion_tokens: 1700 } }) });
+    mock.enqueue({ kind: 'sse', chunks: sseChunks({ content: longAnswer(0), usage: { prompt_tokens: 5625, completion_tokens: 1700 } }) });
     await t.session.send('question 0', t.ctx);
     mock.enqueue(say(longAnswer(1)));
     await t.session.send('question 1', t.ctx);
@@ -157,7 +157,7 @@ describe('automatic compaction', () => {
   it('compacts before asking again when an empty reply comes with the context nearly full', async () => {
     // Sized so that after three long answers the request is "nearly full" (80% of the context counting instructions
     // and tools) but not yet over the automatic compaction threshold. If the system prompt grows a lot, adjust it.
-    const t = await harness({ override: { contextSize: 13500 } });
+    const t = await harness({ override: { contextSize: 14060 } });
     for (let i = 0; i < 3; i++) {
       mock.enqueue(say(longAnswer(i)));
       await t.session.send(`question ${i}`, t.ctx);
@@ -181,7 +181,7 @@ describe('automatic compaction', () => {
   });
 
   it('keeps the conversation unchanged when summarizing fails', async () => {
-    const t = await harness({ override: { contextSize: 14000 }, maxRetries: 0 });
+    const t = await harness({ override: { contextSize: 14560 }, maxRetries: 0 });
     for (let i = 0; i < 4; i++) {
       mock.enqueue(say(longAnswer(i)));
       await t.session.send(`question ${i}`, t.ctx);

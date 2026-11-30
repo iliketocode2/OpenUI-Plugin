@@ -90,10 +90,14 @@ export class StreamAssembler {
   finish(): AssistantTurn {
     this.flushPending();
     // Chat templates that put <think> in the prompt make the model answer "reasoning…</think>answer", with no opening
-    // tag to split on. Only when no reasoning arrived any other way, so a literal </think> in an answer survives.
-    const close = this.reasoning ? -1 : this.content.indexOf(CLOSE_THINK);
+    // tag to split on. Some models also write a draft answer after the separate reasoning channel, then </think> and
+    // the real answer, which showed the answer twice. A closing tag with no opening one marks the end of reasoning
+    // when no reasoning arrived any other way, or when it ends its line (outside code); a literal </think> mentioned
+    // in a sentence survives.
+    const close = this.orphanClose();
     if (close !== -1) {
-      this.reasoning = this.content.slice(0, close).trim();
+      const before = this.content.slice(0, close).trim();
+      this.reasoning = this.reasoning && before ? `${this.reasoning.trimEnd()}\n\n${before}` : this.reasoning || before;
       this.content = this.content.slice(close + CLOSE_THINK.length).replace(/^\s+/, '');
     }
     return {
@@ -103,6 +107,17 @@ export class StreamAssembler {
       finishReason: this.finishReason,
       usage: this.usage,
     };
+  }
+
+  /** Where a closing </think> without an opening one ends the reasoning, or -1. */
+  private orphanClose(): number {
+    const at = this.content.indexOf(CLOSE_THINK);
+    if (at === -1 || this.content.slice(0, at).includes('<think>')) return -1;
+    if (!this.reasoning) return at;
+    const before = this.content.slice(0, at);
+    const insideCode = (before.match(/^\s{0,3}(```|~~~)/gm)?.length ?? 0) % 2 === 1 || before.endsWith('`');
+    const endsLine = /^[ \t]*(\r?\n|$)/.test(this.content.slice(at + CLOSE_THINK.length));
+    return endsLine && !insideCode ? at : -1;
   }
 
   flushPending(): StreamDelta[] {

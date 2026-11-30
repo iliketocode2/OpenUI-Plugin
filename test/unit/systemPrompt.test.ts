@@ -12,10 +12,23 @@ const ctx = {
 describe('renderSystemPrompt', () => {
   it('fills every placeholder, drops the version header and reports the version', () => {
     const out = renderSystemPrompt(ctx);
-    expect(SYSTEM_PROMPT_VERSION).toBe('0.5');
+    expect(SYSTEM_PROMPT_VERSION).toBe('0.6');
     expect(out).not.toContain('<!--');
     expect(out).not.toMatch(/\{\{\w+\}\}/);
     for (const v of Object.values(ctx)) expect(out).toContain(v);
+  });
+
+  it("describes the extension's own badges and buttons, and says to admit what it doesn't cover", () => {
+    const out = renderSystemPrompt(ctx);
+    // A model asked about the "Unverified" badge invented a meaning (web results) without this.
+    expect(out).toMatch(/"Unverified" \(amber\) is about the selected model/);
+    expect(out).toMatch(/Runs on infrastructure I control/);
+    expect(out).toMatch(/Web: SearXNG ✓/);
+    expect(out).toMatch(/say you don't know rather than guess/);
+    // The labels it names must be the ones the view shows.
+    for (const label of ['Thinking', 'Rewind', 'Copy', 'Always allow', 'Deny with feedback', 'Ask before edits', 'Auto-accept edits']) {
+      expect(out, label).toContain(label);
+    }
   });
 
   it('contains the behaviors the agent must follow', () => {
