@@ -114,8 +114,12 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
   );
 
   shutdown = async () => {
+    // Processes the agent started (dev servers, and what commands left running) would outlive VS Code and keep their
+    // ports, so stop them too. Bounded: VS Code gives deactivate only a few seconds.
+    // The session is saved first, so stopping its run cannot change what is saved.
     await controller.flush();
-    await Promise.all([globalState.flush(), workspaceState.flush()]);
+    const stopped = Promise.race([controller.currentSession.dispose().catch(() => undefined), new Promise((r) => setTimeout(r, 4000))]);
+    await Promise.all([globalState.flush(), workspaceState.flush(), stopped]);
   };
   void controller.pruneOrphanBackups();
   // Versions up to 0.1.0 kept a shadow Git repository of the workspace here; it is no longer used.

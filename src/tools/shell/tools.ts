@@ -86,7 +86,7 @@ async function runCommand(args: RunArgs, shell: ShellSpec, cwd: string, where: s
   const body = t.text ? `\n${t.text}` : '\n(no output)';
   const full = t.truncated ? `\n[Output truncated; the full output (${proc.output.length} characters) is in ${logPath}. Use read_file or grep on it.]` : '';
   const bg = proc.lingering && !timedOut
-    ? '\n[The command exited, but a process it started in the background is still running; its later output is not captured. Use start_process for servers and watchers.]'
+    ? `\n[The command exited, but a process it started in the background is still running; its later output is not captured. It is listed as ${proc.id}: stop it with the process tool (action "stop", id "${proc.id}") when it is no longer needed. Use start_process for servers and watchers.]`
     : '';
   const result = `${status}${body}${full}${bg}`;
   return proc.exitCode === 0 && !timedOut ? ok(result) : fail(result);
@@ -224,7 +224,7 @@ export const processTool: Tool<ProcessArgs> = {
           if (!list.length) return ok('No background processes.');
           return ok(
             list
-              .map((p) => `${p.id}\t${p.exitCode === undefined ? 'running' : `exited (${p.exitCode})`}\t${Math.round((Date.now() - p.startedAt) / 1000)}s\t${p.command}`)
+              .map((p) => `${p.id}\t${p.exitCode === undefined ? 'running' : p.lingering ? `exited (${p.exitCode}), left a process running` : `exited (${p.exitCode})`}\t${Math.round((Date.now() - p.startedAt) / 1000)}s\t${p.command}`)
               .join('\n'),
           );
         }

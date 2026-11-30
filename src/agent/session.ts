@@ -130,6 +130,7 @@ export class AgentSession {
   /** Local origins the user allowed the browser tool to use; asked again in a new or reloaded session. */
   private readonly browserOrigins = new Set<string>();
   private frozen: FrozenPrompt | undefined;
+  private disposing: Promise<void> | undefined;
   /** Per model: the server's token count for the last request divided by the character-based estimate for it. Every
    * estimate is scaled by it, so planning uses the model's real tokenizer instead of a fixed ratio. Kept per model,
    * because tokenizers differ: after a switch, a ratio learned from another model could let a request overflow. */
@@ -308,9 +309,14 @@ export class AgentSession {
     return notes.length ? `${notes.join('\n')}\n\n${text}` : text;
   }
 
-  async dispose(): Promise<void> {
-    this.stop();
-    await Promise.all([this.env.processes.stopAll(), this.env.closeBrowser()]);
+  /** Ends the run and stops the session's processes and browser. A second call (VS Code disposing the controller while
+   * deactivate waits for the same session) gets the same promise, so it really waits for the processes to stop. */
+  dispose(): Promise<void> {
+    this.disposing ??= (async () => {
+      this.stop();
+      await Promise.all([this.env.processes.stopAll(), this.env.closeBrowser()]);
+    })();
+    return this.disposing;
   }
 
   async compactNow(ctx: RunContext): Promise<void> {

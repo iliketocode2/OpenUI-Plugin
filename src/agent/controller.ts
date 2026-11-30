@@ -732,7 +732,7 @@ export class AgentController implements vscode.Disposable {
         tools: this.deps.tools,
         shells: this.deps.shells,
         paths: this.deps.paths(scratchpad),
-        processes: new ProcessManager(),
+        processes: new ProcessManager(scratchpad),
         scratchpad,
         ripgrep: this.deps.ripgrep,
         checkpoints: new CheckpointManager(this.backupDir(id)),

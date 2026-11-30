@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { killPids, snapshotProcesses, treeMembers, type ProcessRow } from './processTree';
 import type { ShellSpec } from './shells';
 
 export function commandEnv(base: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
@@ -43,46 +44,86 @@ export function spawnShell(shell: ShellSpec, command: string, cwd: string): Chil
   });
 }
 
-export function killTree(child: ChildProcess, graceMs = 2000): Promise<void> {
-  return new Promise((resolve) => {
-    if (child.pid === undefined) {
-      resolve();
-      return;
+/** A shell the agent started, running or not, whose whole tree should be stopped. */
+export interface KillTarget {
+  pid: number;
+  /** Date.now() just before the shell was spawned; tells its orphans from processes that reused its ID. */
+  startedAt: number;
+  /** When it is known to have been running, if later than startedAt. */
+  aliveAt?: number;
+  /** When it was seen to exit; see TreeRoot.exitedAt. */
+  exitedAt?: number;
+  /** The shell itself, while the process manager still holds it. */
+  child?: ChildProcess;
+}
+
+const isRunning = (child: ChildProcess | undefined): child is ChildProcess => !!child && child.exitCode === null && child.signalCode === null;
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms).unref());
+
+/**
+ * Stops each target's shell and everything it started, including what it left running after it exited.
+ * POSIX: every shell leads its own process group (spawned detached), and background children stay in that group.
+ * Windows: a shell still running has its tree ended at once with taskkill /T, as a cancel should not wait. Everything
+ * else (a shell that exited, Git Bash's real shell, finished commands) is found from one snapshot of all processes (see
+ * processTree.ts), which takes about two seconds, and ended by exact process ID.
+ */
+export async function killTrees(targets: KillTarget[], { graceMs = 2000, snapshot = snapshotProcesses }: { graceMs?: number; snapshot?: () => Promise<ProcessRow[] | undefined> } = {}): Promise<void> {
+  const live = targets.filter((t) => isRunning(t.child));
+  const exited = Promise.all(live.map((t) => new Promise<void>((r) => (isRunning(t.child) ? t.child!.once('exit', () => r()) : r()))));
+  if (process.platform === 'win32') {
+    const fast = live.length ? killPids(live.map((t) => t.pid), { tree: true }) : Promise.resolve();
+    const rest = targets.filter((t) => !isRunning(t.child));
+    if (rest.length) {
+      const rows = await snapshot();
+      const handled = new Set(live.map((t) => t.pid));
+      const pids = rows ? treeMembers(rows, rest).filter((p) => !handled.has(p)) : [];
+      if (pids.length) await killPids(pids);
     }
-    const pid = child.pid;
-    if (child.exitCode !== null || child.signalCode !== null) {
-      // The shell is gone, but on POSIX it led its own process group (detached), and children it left running in the
-      // background are still in that group. Windows has no equivalent once the parent has exited.
-      if (process.platform !== 'win32') {
-        try {
-          process.kill(-pid, 'SIGTERM');
-        } catch {
-          // no process left in the group
-        }
-      }
-      resolve();
-      return;
-    }
-    const done = () => resolve();
-    child.once('exit', done);
-    if (process.platform === 'win32') {
-      const killer = spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
-      killer.on('error', () => child.kill());
-      killer.on('exit', () => setTimeout(done, 200));
-      return;
-    }
-    try {
-      process.kill(-pid, 'SIGTERM');
-    } catch {
-      child.kill('SIGTERM');
-    }
-    setTimeout(() => {
+    await fast;
+    for (const t of live) if (isRunning(t.child)) t.child.kill();
+    await Promise.race([exited, sleep(1000)]);
+    return;
+  }
+  // Once a shell has exited, its ID can be reused, and a new process with it may lead a group of its own (any job in a
+  // terminal does). Only signal the group while no process has that ID, so it can only be the shell's. A PID cannot be
+  // reused while a process group still has its number, so the group found then is the shell's.
+  const ours = (t: KillTarget) => isRunning(t.child) || !processExists(t.pid);
+  const signalGroups = (signal: NodeJS.Signals, only: KillTarget[]) => {
+    for (const t of only) {
+      if (!ours(t)) continue;
       try {
-        process.kill(-pid, 'SIGKILL');
+        process.kill(-t.pid, signal);
       } catch {
-        // already exited
+        if (isRunning(t.child)) t.child.kill(signal);
       }
-      done();
-    }, graceMs).unref();
-  });
+    }
+  };
+  signalGroups('SIGTERM', targets);
+  // Give the processes in each group the grace period to shut down cleanly (servers, databases), not just the shell.
+  const deadline = Date.now() + graceMs;
+  let remaining = targets.filter((t) => ours(t) && groupExists(t.pid));
+  while (remaining.length && Date.now() < deadline) {
+    await sleep(100);
+    remaining = remaining.filter((t) => ours(t) && groupExists(t.pid));
+  }
+  signalGroups('SIGKILL', remaining);
+  await Promise.race([exited, sleep(500)]);
+}
+
+function processExists(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+function groupExists(pgid: number): boolean {
+  try {
+    process.kill(-pgid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM';
+  }
 }

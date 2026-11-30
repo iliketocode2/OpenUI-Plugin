@@ -140,6 +140,7 @@ The browser tool uses a throwaway profile, blocks every request to a non-local h
 - **CPU-only machines are slow**: each step can take minutes. Turning off **Thinking** in the header helps a lot.
 - **The safety checks are a guardrail, not a sandbox.** Read approvals before you allow them.
 - **Rewind covers the agent's own edits**, not files that commands changed (installs, generators, `rm`). Use Git for those.
+- **Ending a session stops everything the agent's commands started.** Starting a new session, opening another from history or closing VS Code stops dev servers and anything else the agent's commands left running, so nothing keeps holding a port. That includes an app the agent opened (a browser it started when none was open) and build daemons it started (Gradle, adb). To keep a server running, start it yourself in a terminal.
 - **Open a folder for real work.** With no folder open, the agent works in its scratchpad, and allow-listed commands ask every time there, because the agent writes the scratchpad's files without asking.
 - **Tested on Windows 11.** CI runs every test on Windows, macOS and Linux, but it hasn't been used on a real Mac or Linux machine yet.
 

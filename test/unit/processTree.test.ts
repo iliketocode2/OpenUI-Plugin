@@ -1,0 +1,70 @@
+import { describe, expect, it } from 'vitest';
+import { parseSnapshot, treeMembers, type ProcessRow } from '../../src/tools/shell/processTree';
+
+const T = 1_000_000;
+const row = (pid: number, ppid: number, created: number): ProcessRow => ({ pid, ppid, created });
+const sorted = (pids: number[]) => [...pids].sort((a, b) => a - b);
+
+describe('treeMembers', () => {
+  it('takes a running shell, its children and grandchildren, and nothing else', () => {
+    const rows = [row(1, 0, 0), row(10, 1, T), row(11, 10, T + 100), row(12, 11, T + 200), row(20, 1, T + 50), row(13, 10, T + 300)];
+    expect(sorted(treeMembers(rows, [{ pid: 10, startedAt: T - 5 }], 999))).toEqual([10, 11, 12, 13]);
+  });
+
+  it("finds what a shell left running after it exited, through the orphan's recorded parent", () => {
+    // The shell (10) is gone; the server it started with `start /b` still names 10 as its parent.
+    const rows = [row(1, 0, 0), row(11, 10, T + 100), row(12, 11, T + 200)];
+    expect(sorted(treeMembers(rows, [{ pid: 10, startedAt: T }], 999))).toEqual([11, 12]);
+  });
+
+  it('ignores processes that only share a reused process ID', () => {
+    // Shell 10 exited; an unrelated process later got ID 10 and started a child of its own (14). The orphan 11 was
+    // created before the new 10, so it is the shell's; 14 is not.
+    const rows = [row(10, 1, T + 5000), row(11, 10, T + 100), row(14, 10, T + 6000), row(15, 14, T + 7000)];
+    expect(sorted(treeMembers(rows, [{ pid: 10, startedAt: T }], 999))).toEqual([11]);
+    // A process created before the shell started cannot be its child, even when it names that ID as its parent.
+    expect(treeMembers([row(16, 10, T - 60_000)], [{ pid: 10, startedAt: T }], 999)).toEqual([]);
+    // Nor a grandchild created before the child it names.
+    expect(sorted(treeMembers([row(11, 10, T + 100), row(17, 11, T + 50)], [{ pid: 10, startedAt: T }], 999))).toEqual([11]);
+  });
+
+  it('only takes orphans created while the shell ran, however often its ID was reused since', () => {
+    // Found in review: shell 10 exited at T + 500. An hour later another program's launcher got ID 10, started a
+    // helper (11) and exited too, so no process holds ID 10 any more. The helper is not ours.
+    expect(treeMembers([row(11, 10, T + 3_600_000)], [{ pid: 10, startedAt: T, exitedAt: T + 500 }], 999)).toEqual([]);
+    // ID 10 reused 100 ms after the shell exited, inside the clock slack: neither the new 10 nor its child is ours.
+    const reused = [row(10, 1, T + 400), row(12, 10, T + 450)];
+    expect(treeMembers(reused, [{ pid: 10, startedAt: T, exitedAt: T + 300 }], 999)).toEqual([]);
+    // The shell's own orphan, created while it ran, is still found.
+    expect(treeMembers([...reused, row(13, 10, T + 200)], [{ pid: 10, startedAt: T, exitedAt: T + 300 }], 999)).toEqual([13]);
+  });
+
+  it('accepts a root that started late when it is known to have been running later (Git Bash writing its ID)', () => {
+    // usr\bin\bash.exe started 5 s after the launcher on a slow machine, then wrote its ID at T + 5100.
+    const rows = [row(30, 99, T + 5000), row(31, 30, T + 5050), row(32, 31, T + 5060)];
+    expect(sorted(treeMembers(rows, [{ pid: 30, startedAt: T, aliveAt: T + 5100 }], 999))).toEqual([30, 31, 32]);
+    // Without that, it would look like a process that reused the ID, and its children would be left alone.
+    expect(treeMembers(rows, [{ pid: 30, startedAt: T }], 999)).toEqual([]);
+  });
+
+  it('never includes the extension host itself or processes without a creation time', () => {
+    const rows = [row(10, 1, T), row(999, 10, T + 10), row(11, 10, NaN)];
+    expect(treeMembers(rows, [{ pid: 10, startedAt: T }], 999)).toEqual([10]);
+  });
+
+  it('handles several roots from one snapshot without listing a process twice', () => {
+    const rows = [row(10, 1, T), row(11, 10, T + 10), row(20, 1, T + 20), row(21, 20, T + 30)];
+    const pids = treeMembers(rows, [{ pid: 10, startedAt: T }, { pid: 20, startedAt: T + 20 }, { pid: 10, startedAt: T }], 999);
+    expect(sorted(pids)).toEqual([10, 11, 20, 21]);
+  });
+});
+
+describe('parseSnapshot', () => {
+  it('reads "pid ppid created" lines and marks unknown creation times', () => {
+    expect(parseSnapshot('4 0 x\r\n1234 4 1764500000000\r\n\r\nWARNING: noise\n5678 1234 1764500000123\n')).toEqual([
+      { pid: 4, ppid: 0, created: NaN },
+      { pid: 1234, ppid: 4, created: 1764500000000 },
+      { pid: 5678, ppid: 1234, created: 1764500000123 },
+    ]);
+  });
+});

@@ -1,10 +1,12 @@
 import type { ChildProcess } from 'node:child_process';
-import { createWriteStream } from 'node:fs';
+import { createWriteStream, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import * as path from 'node:path';
 import type { Readable } from 'node:stream';
 import { probeLoopbackPort } from '../../net/loopback';
 import { OutputBuffer, OutputDecoder } from './output';
 import type { ShellSpec } from './shells';
-import { killTree, spawnShell } from './spawn';
+import { killTrees, spawnShell, type KillTarget } from './spawn';
 
 export interface ManagedProcess {
   id: string;
@@ -17,6 +19,8 @@ export interface ManagedProcess {
   exitCode: number | null | undefined;
   /** The shell exited, but a process it left in the background still holds its output open. */
   lingering: boolean;
+  /** Started by run_command; listed only while something it left in the background is running. */
+  foreground: boolean;
   output: OutputBuffer;
   /** The unfinished last line of output, for live display. */
   partial(): string;
@@ -24,6 +28,12 @@ export interface ManagedProcess {
 
 interface Entry extends ManagedProcess {
   child: ChildProcess;
+  /** Git Bash on Windows: where the shell wrote its own Windows process ID (see start). */
+  winpidFile?: string;
+  /** When the shell was seen to exit. */
+  exitedAt?: number;
+  /** run_command is done with it, but it stays listed while what it left in the background runs. */
+  forgotten?: boolean;
   /** Resolves once the output is complete: when the streams close, or shortly after the shell exits. */
   done: Promise<void>;
   listeners: Set<() => void>;
@@ -44,16 +54,37 @@ const BUFFER_CHARS = 200_000;
 const CLOSE_GRACE_MS = 500;
 /** How much of the latest output a wait_for pattern is tested against. */
 const WAIT_FOR_WINDOW = 16_000;
+/** Finished commands remembered for the sweep when the session ends; older ones are assumed to have nothing left. */
+const FINISHED_LIMIT = 300;
 
 /** Starts, watches and stops every command the agent runs, in the foreground or the background. */
 export class ProcessManager {
   private readonly procs = new Map<string, Entry>();
+  /** Shells of finished run_command calls. A command can start something that outlives it without holding its output
+   * (`start "" server` on Windows, `nohup server > log &`), so the sweep when the session ends covers these too. */
+  private finished: KillTarget[] = [];
   private seq = 0;
   private foregroundSeq = 0;
+  /** Holds the files Git Bash writes its Windows process ID to; created when first needed. */
+  private winpidDir: string | undefined;
+  private stopping: Promise<void> | undefined;
+
+  /** `stateDir`: a folder of the session's own (its scratchpad) for small bookkeeping files; a temporary folder,
+   * removed by stopAll, otherwise. */
+  constructor(private readonly stateDir?: string) {}
 
   start(shell: ShellSpec, command: string, cwd: string, description: string, opts: StartOptions = {}): ManagedProcess {
-    const child = spawnShell(shell, command, cwd);
     const id = opts.foreground ? `run${++this.foregroundSeq}` : `p${++this.seq}`;
+    // Git Bash (bin\bash.exe) starts usr\bin\bash.exe, which forks a copy for `server &` and exits. Both are gone
+    // once the command returns, so the left-over server cannot be traced back to the shell we spawned. The real shell
+    // records its own Windows process ID first, which gives the sweep the missing link (see killTrees).
+    const winpidFile = process.platform === 'win32' && shell.id === 'gitbash' ? this.winpidPath(id) : undefined;
+    // Builtins only (no extra process), on the command's first line so bash's line numbers in errors stay right.
+    const script = winpidFile
+      ? `{ read -r __owui_winpid </proc/$$/winpid && printf '%s' "$__owui_winpid" >${bashQuote(winpidFile.split(path.sep).join('/'))}; unset __owui_winpid; } 2>/dev/null; ${command}`
+      : command;
+    const startedAt = Date.now();
+    const child = spawnShell(shell, script, cwd);
     const output = new OutputBuffer(BUFFER_CHARS);
     const listeners = new Set<() => void>();
     const notify = () => listeners.forEach((l) => l());
@@ -79,12 +110,14 @@ export class ProcessManager {
       description,
       cwd,
       shell: shell.label,
-      startedAt: Date.now(),
+      startedAt,
       exitCode: undefined,
       lingering: false,
+      foreground: !!opts.foreground,
       output,
       partial: () => streams.map(([, d]) => d.partial).filter(Boolean).join('\n'),
       child,
+      ...(winpidFile ? { winpidFile } : {}),
       listeners,
       done: new Promise((resolve) => {
         const settle = () => {
@@ -98,14 +131,21 @@ export class ProcessManager {
           notify();
           resolve();
         };
-        child.once('close', settle);
+        child.once('close', () => {
+          // Also after the grace period: the process left in the background has exited and closed the output.
+          if (entry.lingering && entry.forgotten) this.retire(entry);
+          entry.lingering = false;
+          settle();
+        });
         child.once('error', (err) => {
           output.push(`\n[failed to start ${shell.label}: ${err.message}]\n`);
           entry.exitCode ??= -1;
+          entry.exitedAt ??= Date.now();
           settle();
         });
         child.once('exit', (code, signal) => {
           entry.exitCode = code ?? (signal ? null : 0);
+          entry.exitedAt = Date.now();
           notify();
           setTimeout(() => {
             if (settled) return;
@@ -125,9 +165,10 @@ export class ProcessManager {
     return this.procs.get(id);
   }
 
-  /** Background processes, for the process tool. */
+  /** Background processes, for the process tool: those from start_process, and run_command calls that left
+   * something running in the background (until it exits). */
   list(): ManagedProcess[] {
-    return [...this.procs.values()].filter((p) => !p.id.startsWith('run'));
+    return [...this.procs.values()].filter((p) => !p.foreground || p.lingering);
   }
 
   /** Calls `listener` whenever the process produces output or exits; returns a function that unsubscribes. */
@@ -193,24 +234,106 @@ export class ProcessManager {
     });
   }
 
-  /** Stops the process and what it started. Also used after the shell exited: on POSIX that ends leftover children. */
+  /** Stops the process and everything it started, also after its shell exited (see killTrees). */
   async stop(id: string): Promise<boolean> {
     const entry = this.procs.get(id);
     if (!entry) return false;
-    const running = entry.exitCode === undefined;
-    if (!running && !entry.lingering) return true;
-    await killTree(entry.child);
-    if (running) await Promise.race([entry.done, new Promise((r) => setTimeout(r, 3000))]);
+    await this.kill([entry]);
     return true;
   }
 
-  /** Drops a finished foreground process from the table. */
+  /** Drops a finished run_command call from the table. One that left something running stays listed, so the process
+   * tool can stop it, until that exits; either way the session-end sweep covers it. */
   forget(id: string): void {
-    this.procs.delete(id);
+    const entry = this.procs.get(id);
+    if (!entry) return;
+    entry.forgotten = true;
+    if (!entry.lingering) this.retire(entry);
   }
 
-  async stopAll(): Promise<void> {
-    await Promise.all([...this.procs.keys()].map((id) => this.stop(id)));
-    this.procs.clear();
+  /** Moves a finished command from the table to the list the session-end sweep goes through. */
+  private retire(entry: Entry): void {
+    if (this.procs.get(entry.id) !== entry) return;
+    this.procs.delete(entry.id);
+    this.finished.push(...this.targets(entry, false));
+    if (this.finished.length > FINISHED_LIMIT) this.finished.splice(0, this.finished.length - FINISHED_LIMIT);
   }
+
+  /** Stops every process the agent started in this session, and whatever they left running. A second call while one
+   * runs (closing VS Code right after a new session) waits for the same one instead of finding nothing to stop. */
+  stopAll(): Promise<void> {
+    this.stopping ??= (async () => {
+      const entries = [...this.procs.values()];
+      const finished = this.finished;
+      this.procs.clear();
+      this.finished = [];
+      try {
+        await this.kill(entries, finished);
+      } finally {
+        this.stopping = undefined;
+        if (this.winpidDir && !this.stateDir) {
+          try {
+            rmSync(this.winpidDir, { recursive: true, force: true });
+          } catch {
+            // Left for the system's temporary-file cleanup.
+          }
+          this.winpidDir = undefined;
+        }
+      }
+    })();
+    return this.stopping;
+  }
+
+  /** The shell, and for Git Bash the real shell behind it, as roots for killTrees. */
+  private targets(e: Entry, withChild: boolean): KillTarget[] {
+    const out: KillTarget[] = [];
+    const exited = e.exitedAt !== undefined ? { exitedAt: e.exitedAt } : {};
+    if (e.child.pid !== undefined) out.push({ pid: e.child.pid, startedAt: e.startedAt, ...exited, ...(withChild ? { child: e.child } : {}) });
+    if (e.winpidFile) {
+      try {
+        const winpid = Number.parseInt(readFileSync(e.winpidFile, 'utf8').trim(), 10);
+        // The file's time proves the shell was running then, however long Git Bash took to start.
+        // The bash behind the launcher exits before the launcher does, so the launcher's exit bounds its children too.
+        if (winpid > 0) out.push({ pid: winpid, startedAt: e.startedAt, aliveAt: statSync(e.winpidFile).mtimeMs, ...exited });
+      } catch {
+        // Not written (the shell failed to start, or the command replaced it before the first line ran).
+      }
+    }
+    return out;
+  }
+
+  private winpidPath(id: string): string | undefined {
+    try {
+      if (!this.winpidDir) {
+        if (this.stateDir) {
+          this.winpidDir = path.join(this.stateDir, '.pids');
+          mkdirSync(this.winpidDir, { recursive: true });
+        } else {
+          this.winpidDir = mkdtempSync(path.join(tmpdir(), 'owui-agent-pids-'));
+        }
+      }
+      return path.join(this.winpidDir, `${id}.winpid`);
+    } catch {
+      return undefined;
+    }
+  }
+
+  private async kill(entries: Entry[], extra: KillTarget[] = []): Promise<void> {
+    const targets: KillTarget[] = [...extra];
+    // A shell still running has its whole tree reachable through taskkill /T; the real Git Bash behind it is only needed
+    // (and only costs the process snapshot) once the launcher has exited.
+    for (const e of entries) {
+      const running = e.exitCode === undefined && !e.lingering;
+      targets.push(...this.targets(e, true).slice(0, running ? 1 : undefined));
+    }
+    if (!targets.length) return;
+    await killTrees(targets);
+    const running = entries.filter((e) => e.exitCode === undefined);
+    if (running.length) await Promise.race([Promise.all(running.map((e) => e.done)), new Promise((r) => setTimeout(r, 3000).unref())]);
+  }
+}
+
+/** A single-quoted bash word. */
+function bashQuote(text: string): string {
+  return `'${text.split("'").join(`'"'"'`)}'`;
 }

@@ -1,9 +1,10 @@
+import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { processTool, runCommandTool, startProcessTool, waitForPattern } from '../../src/tools/shell/tools';
-import { commandEnv } from '../../src/tools/shell/spawn';
+import { commandEnv, killTrees } from '../../src/tools/shell/spawn';
 import { availableShells, createToolEnv, type TestEnv } from '../helpers/toolContext';
 
 const node = JSON.stringify(process.execPath.replace(/\\/g, '/'));
@@ -164,6 +165,127 @@ describe('background processes', () => {
     expect(env.processes.list().filter((p) => p.exitCode === undefined)).toHaveLength(2);
     await env.processes.stopAll();
     expect(env.processes.list()).toHaveLength(0);
+  });
+});
+
+describe('processes a command leaves running', () => {
+  /** A script that writes its process ID to a file, then idles: the leftover server in these tests. */
+  async function keeper(name: string): Promise<{ script: string; pidFile: string; pid: () => Promise<number> }> {
+    const script = path.join(env.workspace, `${name}.js`);
+    const pidFile = path.join(env.workspace, `${name}.pid`);
+    await writeFile(script, "require('fs').writeFileSync(process.argv[2], String(process.pid)); setInterval(() => {}, 1000);");
+    return {
+      script,
+      pidFile,
+      pid: async () => {
+        for (let i = 0; i < 100 && !existsSync(pidFile); i++) await new Promise((r) => setTimeout(r, 100));
+        return Number(await readFile(pidFile, 'utf8'));
+      },
+    };
+  }
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const gone = async (pid: number) => {
+    for (let i = 0; i < 50 && alive(pid); i++) await new Promise((r) => setTimeout(r, 100));
+    return !alive(pid);
+  };
+
+  it.skipIf(process.platform !== 'win32')('Windows: lists what start /b left running after cmd exited, and stops it', async () => {
+    const k = await keeper('server-b');
+    const r = await env.run(runCommandTool, { command: `start /b "" ${node} "${k.script}" "${k.pidFile}" & echo parent done`, description: 'Leave a server', shell: 'cmd' });
+    expect(r.content).toMatch(/It is listed as run\d+: stop it with the process tool/);
+    const id = /listed as (run\d+)/.exec(r.content)![1]!;
+    const pid = await k.pid();
+    expect(alive(pid)).toBe(true);
+    expect((await env.run(processTool, { action: 'list' })).content).toMatch(new RegExp(`${id}\\texited \\(0\\), left a process running`));
+    // The shell has exited, so taskkill /T on it alone would find nothing.
+    expect((await env.run(processTool, { action: 'stop', id })).content).toBe(`Stopped process ${id}.`);
+    expect(await gone(pid)).toBe(true);
+  });
+
+  it.skipIf(process.platform !== 'win32')('Windows: the end of the session stops what a finished command started detached', async () => {
+    const k = await keeper('server-detached');
+    // Started without the shell's output handles, so nothing marks the command as having left something behind.
+    const ps = `Start-Process -WindowStyle Hidden -FilePath ${node} -ArgumentList '"${k.script}"','"${k.pidFile}"'`;
+    const r = await env.run(runCommandTool, { command: ps, description: 'Start detached', shell: 'powershell' });
+    expect(r.isError, r.content).toBeFalsy();
+    const pid = await k.pid();
+    expect(alive(pid)).toBe(true);
+    expect(env.processes.list()).toEqual([]);
+    await env.processes.stopAll();
+    expect(await gone(pid)).toBe(true);
+  });
+
+  it.skipIf(!availableShells().includes('gitbash'))('Git Bash: stops a server put in the background with &', async () => {
+    const k = await keeper('server-amp');
+    const posix = (p: string) => p.replace(/\\/g, '/');
+    const r = await env.run(runCommandTool, { command: `${node} "${posix(k.script)}" "${posix(k.pidFile)}" & echo parent done`, description: 'Background with &', shell: 'gitbash' });
+    expect(r.content).toMatch(/parent done/);
+    const pid = await k.pid();
+    expect(alive(pid)).toBe(true);
+    await env.processes.stopAll();
+    expect(await gone(pid)).toBe(true);
+  });
+
+  it('the sweep leaves processes the agent did not start alone', async () => {
+    const k = await keeper('bystander');
+    // Started by the test, not through a tool: like the user's own server in a terminal.
+    const bystander = spawn(process.execPath, [k.script, k.pidFile], { stdio: 'ignore', windowsHide: true });
+    try {
+      const pid = await k.pid();
+      await env.run(runCommandTool, { command: `${node} -e ""`, description: 'Something finished' });
+      await env.processes.stopAll();
+      expect(alive(pid)).toBe(true);
+    } finally {
+      bystander.kill();
+    }
+  });
+
+  it.skipIf(!availableShells().includes('gitbash'))('Git Bash: stops a server put in the background with its output redirected', async () => {
+    const k = await keeper('server-redirect');
+    const posix = (p: string) => p.replace(/\\/g, '/');
+    // Not holding the command's output, so the command counts as finished and only the session-end sweep finds it.
+    const r = await env.run(runCommandTool, { command: `${node} "${posix(k.script)}" "${posix(k.pidFile)}" > /dev/null 2>&1 & echo started`, description: 'Redirected server', shell: 'gitbash' });
+    expect(r.content).not.toMatch(/listed as/);
+    const pid = await k.pid();
+    await env.processes.stopAll();
+    expect(await gone(pid)).toBe(true);
+  });
+
+  it.skipIf(!availableShells().includes('gitbash'))("Git Bash: the line that records the shell's ID leaves line numbers and variables as they were", async () => {
+    const r = await env.run(runCommandTool, { command: 'echo "[${__owui_winpid-unset}] line $LINENO"\nif then', description: 'Line numbers', shell: 'gitbash' });
+    expect(r.content).toMatch(/\[unset\] line 1/);
+    expect(r.content).toMatch(/line 2: syntax error/);
+    expect((await env.run(runCommandTool, { command: 'exit 3', description: 'Exit code', shell: 'gitbash' })).content).toMatch(/^Exit code 3\./);
+  });
+
+  it.skipIf(process.platform !== 'win32')('Windows: stopping a shell that is still running does not wait for the process snapshot', async () => {
+    // A snapshot takes about two seconds (PowerShell), which a cancel or timeout should not wait for.
+    let snapshots = 0;
+    const snapshot = async () => (snapshots++, undefined);
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true });
+    await new Promise((r) => child.once('spawn', r));
+    await killTrees([{ pid: child.pid!, startedAt: Date.now(), child }], { snapshot });
+    expect(snapshots).toBe(0);
+    expect(child.exitCode !== null || child.signalCode !== null).toBe(true);
+    // A shell that has exited needs it.
+    await killTrees([{ pid: child.pid!, startedAt: Date.now() - 1000, exitedAt: Date.now() }], { snapshot });
+    expect(snapshots).toBe(1);
+  });
+
+  it.skipIf(process.platform === 'win32')('POSIX: the end of the session stops a nohup server that does not hold the output', async () => {
+    const k = await keeper('server-nohup');
+    await env.run(runCommandTool, { command: `nohup ${node} "${k.script}" "${k.pidFile}" > /dev/null 2>&1 &`, description: 'nohup server' });
+    const pid = await k.pid();
+    expect(alive(pid)).toBe(true);
+    await env.processes.stopAll();
+    expect(await gone(pid)).toBe(true);
   });
 });
 
