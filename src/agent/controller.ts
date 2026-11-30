@@ -165,7 +165,7 @@ export class AgentController implements vscode.Disposable {
       this.warmUp();
     } catch (e) {
       if (seq !== this.refreshSeq) return;
-      this.connection = { ...conn, status: 'error', error: connectionMessage(e) };
+      this.connection = { ...conn, status: 'error', error: connectionMessage(e), ...(e instanceof HttpError && e.isAuth ? { keyRejected: true } : {}) };
       log.error(`Could not connect to Open WebUI at ${conn.baseUrl}: ${describeError(e)}`);
     }
     this.emitState();

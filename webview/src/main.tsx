@@ -292,9 +292,9 @@ function Connection({ state }: { state: ViewState }) {
         <div class="banner banner-error" role="alert">
           <p>{c.baseUrlError ?? c.error}</p>
           <div class="actions">
-            {!c.hasKey && (
+            {(!c.hasKey || c.keyRejected) && (
               <button class="btn" onClick={() => post({ type: 'setApiKey' })}>
-                Set API key
+                {c.keyRejected ? 'Replace API key' : 'Set API key'}
               </button>
             )}
             <button class="btn btn-secondary" onClick={() => post({ type: 'openSettings' })}>
@@ -307,6 +307,22 @@ function Connection({ state }: { state: ViewState }) {
         </div>
       )}
       {c.status === 'connecting' && !state.models.length && <div class="banner">Connecting to {c.baseUrl}…</div>}
+      {c.status === 'ok' && !state.models.length && (
+        <div class="banner banner-warn" role="alert">
+          <p>
+            Connected to Open WebUI, but your account has no models to use. In Open WebUI, add a model or connect Ollama (Admin Panel → Settings →
+            Connections), and check that your account may use it (Admin Panel → Models, or the model's access settings). Then click Refresh.
+          </p>
+          <div class="actions">
+            <button class="btn" onClick={() => post({ type: 'refreshModels' })}>
+              Refresh
+            </button>
+            <button class="btn btn-secondary" onClick={() => post({ type: 'openSettings' })}>
+              Open settings
+            </button>
+          </div>
+        </div>
+      )}
     </>
   );
 }
@@ -534,7 +550,9 @@ function Composer({
   const onKeyDown = (e: KeyboardEvent) => {
     const box = e.target as HTMLTextAreaElement;
     const direction = e.key === 'ArrowUp' ? 'up' : e.key === 'ArrowDown' ? 'down' : undefined;
-    if (direction && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing && caretAllows(direction, box.value, box.selectionStart, box.selectionEnd)) {
+    // While a recalled message is shown unchanged, the arrows keep stepping wherever the caret is.
+    const browsing = recall.current.index >= 0;
+    if (direction && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing && (browsing || caretAllows(direction, box.value, box.selectionStart, box.selectionEnd))) {
       const next = step(entries, recall.current, direction, box.value);
       if (!next) return;
       e.preventDefault();
@@ -564,12 +582,17 @@ function Composer({
         rows={3}
         value={text}
         placeholder={
-          warming
+          disabled
+            ? 'No model to send to yet. Connect to Open WebUI and pick a model above.'
+            : warming
             ? 'The model is loading. You can send now; the reply starts once it has loaded.'
             : 'Ask anything (Ctrl+Enter to send, /plan to plan first, /compact to shrink the context)'
         }
         onInput={(e) => {
-          // Editing a recalled message makes it the draft; Up starts again from the newest message.
+          // Editing a recalled message makes it the draft; Up starts again from the newest message. What the user was
+          // typing before they pressed Up would otherwise be lost, so it becomes the newest history entry.
+          const stashed = recall.current.index >= 0 ? recall.current.draft : '';
+          if (stashed.trim()) setSent((prev) => remember(prev, stashed));
           recall.current = IDLE;
           setText((e.target as HTMLTextAreaElement).value);
         }}

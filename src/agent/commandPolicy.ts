@@ -61,6 +61,10 @@ const RISKY_FLAGS = [
 ];
 // Git short flags that name a program to run, glued to their value or not: git grep -Ocalc, -O calc.
 const RISKY_SHORT = /^-O/;
+// Package managers run the scripts of whichever package.json these point at, for example one in node_modules.
+const PACKAGE_MANAGERS = new Set(['npm', 'pnpm', 'yarn']);
+const RISKY_PACKAGE_FLAGS = ['--workspace', '--workspaces', '--dir', '--cwd', '--filter'];
+const RISKY_PACKAGE_SHORT = /^-[Cw]/;
 
 export function splitSegments(command: string): { segments: string[]; complex: boolean } {
   const segments: string[] = [];
@@ -260,13 +264,18 @@ function canAutoApprove(command: string): boolean {
       const [name, value] = [words[i]!.slice(0, words[i]!.indexOf('=')), words[i]!.slice(words[i]!.indexOf('=') + 1)];
       if (!SAFE_ENV.has(name) || !/^[\w.,:-]*$/.test(value)) return false;
     }
-    const isGit = programName(words[i] ?? '') === 'git';
+    const program = programName(words[i] ?? '');
+    const isGit = program === 'git';
+    // After "--" the arguments go to the script (npm test -- -w is the test runner's watch flag), not to the manager.
+    let packageFlags = PACKAGE_MANAGERS.has(program);
     for (const arg of words.slice(i + 1)) {
+      if (arg === '--') packageFlags = false;
       if (leavesWorkspace(arg)) return false;
       // -exec and --exec are the same flag to go and many other tools.
       const flag = /^-[A-Za-z][\w-]+/.test(arg) ? `-${arg}` : arg;
       if (RISKY_FLAGS.some((f) => flag === f || flag.startsWith(`${f}=`))) return false;
       if (isGit && RISKY_SHORT.test(arg)) return false;
+      if (packageFlags && (RISKY_PACKAGE_SHORT.test(arg) || RISKY_PACKAGE_FLAGS.some((f) => arg === f || arg.startsWith(`${f}=`)))) return false;
     }
   }
   return true;

@@ -542,6 +542,8 @@ export class AgentSession {
           if (turn.empty.crowded) await this.maybeCompact(ctx, signal, true);
           continue;
         }
+        // Only two empty replies in a row end the run; one much later gets its own retry.
+        askedAgain = false;
         if (!turn || !turn.calls.length) break;
         const proceed = await this.executeCalls(turn.calls, ctx, signal);
         if (!proceed) break;
@@ -701,9 +703,12 @@ export class AgentSession {
     let content = stripThinkTags(turn.content);
     item.text = turn.content;
     const calls: PendingCall[] = turn.toolCalls.map((c) => ({ id: c.id, name: c.name, arguments: c.arguments }));
+    // A thinking model can spend its whole output limit reasoning and stop before answering. That reasoning is not an
+    // answer: it stays in the reasoning panel, off the wire, and the user is told what to change (below).
+    const thoughtUntilLimit = !calls.length && !content.trim() && !!turn.reasoning.trim() && turn.finishReason === 'length';
     // Some models (qwen3.5 through Ollama) occasionally put the whole final answer in the reasoning channel.
     // Show it as the answer rather than an empty reply the user never sees.
-    if (!calls.length && !content.trim() && turn.reasoning.trim()) {
+    if (!calls.length && !content.trim() && turn.reasoning.trim() && !thoughtUntilLimit) {
       content = turn.reasoning.trim();
       item.text = content;
       item.reasoning = '';
@@ -718,7 +723,7 @@ export class AgentSession {
       this.wire.push({ role: 'assistant', content });
     }
     // Nothing at all: the run asks again (see run()). Nothing goes on the wire, so the retry sends the same request.
-    const empty = !calls.length && !content.trim();
+    const empty = !calls.length && !content.trim() && !thoughtUntilLimit;
     item.text = item.text.trim() ? item.text : '';
     if (!item.text && !item.reasoning) this.removeItem(item);
     const ended = Date.now();
@@ -729,7 +734,12 @@ export class AgentSession {
         `${turn.usage ? `${turn.usage.promptTokens} prompt + ${turn.usage.completionTokens} output tokens` : `~${estimate} prompt tokens (estimated)`}, ${calls.length} tool call(s), finish ${turn.finishReason ?? 'unknown'}.`,
     );
     this.recordUsage(ctx, raw, estimate, turn.usage);
-    if (!calls.length && turn.finishReason === 'length') {
+    if (thoughtUntilLimit) {
+      this.pushWarning(
+        `The model used its whole output limit (${outputReserve(ctx.model.contextSize)} tokens) thinking and stopped before answering. ` +
+          'Turn off Thinking for this model, or raise its context size by clicking the context meter (the output limit grows with it), then ask again.',
+      );
+    } else if (!calls.length && turn.finishReason === 'length') {
       this.pushWarning('The model stopped because it reached its output limit. Ask it to continue, or raise the limit in Open WebUI.');
     }
     this.events.changed();

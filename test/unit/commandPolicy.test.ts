@@ -217,6 +217,9 @@ describe('allowlist bypass regressions', () => {
     blocked('npm test -- --out../x');
     expect(isAllowlisted('npm test -- -t smoke', list)).toBe(true);
     expect(isAllowlisted('npm test -- -w', list)).toBe(true);
+    // These run another package.json's scripts, for example one inside node_modules.
+    for (const c of ['npm test -C node_modules/x', 'npm test -Cnode_modules/x', 'npm test -w x', 'npm test --workspace=x', 'npm test --workspaces']) blocked(c);
+    for (const c of ['pnpm test --dir x', 'pnpm test --filter x', 'yarn test --cwd x']) expect(isAllowlisted(c, ['pnpm test', 'yarn test']), c).toBe(false);
     expect(isAllowlisted('ls src', list)).toBe(true);
     expect(isAllowlisted('ls /b', ['ls'])).toBe(true);
   });

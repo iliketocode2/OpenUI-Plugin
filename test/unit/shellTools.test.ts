@@ -172,6 +172,24 @@ describe('command environment', () => {
     expect(commandEnv({}, 'win32').NoDefaultCurrentDirectoryInExePath).toBe('1');
     expect(commandEnv({}, 'linux').NoDefaultCurrentDirectoryInExePath).toBeUndefined();
   });
+
+  it('stops git from using a bare repository found by searching, after any config the user set', () => {
+    expect(commandEnv({}, 'linux')).toMatchObject({ GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'safe.bareRepository', GIT_CONFIG_VALUE_0: 'explicit' });
+    const kept = commandEnv({ GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'user.name', GIT_CONFIG_VALUE_0: 'Me' }, 'win32');
+    expect(kept).toMatchObject({ GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'user.name', GIT_CONFIG_KEY_1: 'safe.bareRepository', GIT_CONFIG_VALUE_1: 'explicit' });
+  });
+
+  it('runs git with that setting: a planted bare repository is refused instead of running its fsmonitor', async () => {
+    // HEAD, config, objects/ and refs/ in a plain folder: none of these paths has a .git segment.
+    const sub = path.join(env.workspace, 'sub');
+    await mkdir(path.join(sub, 'objects'), { recursive: true });
+    await mkdir(path.join(sub, 'refs'), { recursive: true });
+    await writeFile(path.join(sub, 'HEAD'), 'ref: refs/heads/main\n');
+    await writeFile(path.join(sub, 'config'), `[core]\n\tbare = false\n\tworktree = ..\n\tfsmonitor = "echo FSMONITOR-RAN"\n`);
+    const r = await env.run(runCommandTool, { command: 'git status', description: 'Status', cwd: 'sub' });
+    expect(r.content).not.toContain('FSMONITOR-RAN');
+    expect(r.content).toMatch(/cannot use bare repository/);
+  });
 });
 
 describe('wait_for patterns', () => {

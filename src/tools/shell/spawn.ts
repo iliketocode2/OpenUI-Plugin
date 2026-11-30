@@ -5,8 +5,16 @@ export function commandEnv(base: NodeJS.ProcessEnv = process.env, platform: Node
   const env: NodeJS.ProcessEnv = { ...base };
   delete env.ELECTRON_RUN_AS_NODE;
   delete env.VSCODE_IPC_HOOK_CLI;
+  // Git finds a bare repository (HEAD, config, objects/, refs/ in a plain folder) without a .git folder, so files the
+  // agent may write without asking could plant a config whose core.fsmonitor runs a program on "git status". Only use
+  // a bare repository when one is named explicitly. Config from the environment counts as protected, so git honors it
+  // (Git 2.31 and later; older versions ignore these variables). Appended after any the user already set.
+  const n = Math.max(0, Number.parseInt(env.GIT_CONFIG_COUNT ?? '0', 10) || 0);
   return {
     ...env,
+    GIT_CONFIG_COUNT: String(n + 1),
+    [`GIT_CONFIG_KEY_${n}`]: 'safe.bareRepository',
+    [`GIT_CONFIG_VALUE_${n}`]: 'explicit',
     // cmd.exe looks for a program in the current folder before PATH, so an approved "git status" would run a git.bat
     // that the repository ships. This makes cmd.exe (and CreateProcess) search PATH only.
     ...(platform === 'win32' ? { NoDefaultCurrentDirectoryInExePath: '1' } : {}),

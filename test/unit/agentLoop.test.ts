@@ -86,6 +86,20 @@ describe('agent loop (native tool calls)', () => {
     expect(t.session.transcript.filter((x) => x.kind === 'assistant').map((x) => x.text)).toEqual(['Here is the answer.']);
   });
 
+  it('retries each empty reply that follows a normal one, not just the first in a run', async () => {
+    const t = await harness({ mode: 'auto' });
+    mock.enqueue(
+      say(''),
+      call('', { name: 'write_file', arguments: { path: 'a.txt', content: 'x' } }),
+      say(''),
+      say('done'),
+    );
+    await t.session.send('go', t.ctx);
+    expect(mock.chatRequests()).toHaveLength(4);
+    expect(t.session.transcript.some((x) => x.kind === 'warning' && /empty reply again/.test(x.text))).toBe(false);
+    expect(t.session.transcript.filter((x) => x.kind === 'assistant').at(-1)).toMatchObject({ text: 'done' });
+  });
+
   it('gives up with advice after a second empty reply', async () => {
     const t = await harness();
     mock.enqueue(say(''), say(''), say('not requested'));
@@ -436,6 +450,19 @@ describe('agent loop (native tool calls)', () => {
     await t.session.send('Thanks', t.ctx);
     const sent = body(1).messages.filter((m) => m.role === 'assistant');
     expect(sent.map((m) => m.content)).toEqual(['It is 55°F and sunny in Medford.']);
+  });
+
+  it('does not pass off reasoning cut off at the output limit as the answer, and says what to change', async () => {
+    const t = await harness();
+    mock.enqueue({ kind: 'sse', chunks: sseChunks({ content: '', reasoning: 'Let me think about the files first, then', finishReason: 'length' }) }, say('ok'));
+    await t.session.send('Refactor it', t.ctx);
+    expect(mock.chatRequests()).toHaveLength(1);
+    const reply = t.session.transcript.find((i) => i.kind === 'assistant');
+    expect(reply).toMatchObject({ text: '', reasoning: 'Let me think about the files first, then' });
+    const warnings = t.session.transcript.flatMap((x) => (x.kind === 'warning' ? [x.text] : []));
+    expect(warnings).toEqual([expect.stringMatching(/whole output limit \(\d+ tokens\) thinking.*Turn off Thinking/)]);
+    await t.session.send('Try again', t.ctx);
+    expect(body(1).messages.filter((m) => m.role === 'assistant')).toEqual([]);
   });
 
   it('repairs a saved session that holds an assistant message with no content and no tool calls', async () => {

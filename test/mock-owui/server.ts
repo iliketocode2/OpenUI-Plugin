@@ -160,6 +160,8 @@ export interface ScriptedTurn {
   toolCalls?: { name: string; arguments: object | string; id?: string }[];
   usage?: { prompt_tokens: number; completion_tokens: number };
   pieces?: number;
+  /** Defaults to tool_calls when there are tool calls, otherwise stop. */
+  finishReason?: string;
 }
 
 export function sseChunks(turn: ScriptedTurn): object[] {
@@ -198,7 +200,7 @@ export function sseChunks(turn: ScriptedTurn): object[] {
   });
   out.push({
     ...base,
-    choices: [{ index: 0, delta: {}, finish_reason: turn.toolCalls?.length ? 'tool_calls' : 'stop' }],
+    choices: [{ index: 0, delta: {}, finish_reason: turn.finishReason ?? (turn.toolCalls?.length ? 'tool_calls' : 'stop') }],
     ...(turn.usage ? { usage: { ...turn.usage, total_tokens: turn.usage.prompt_tokens + turn.usage.completion_tokens } } : {}),
   });
   return out;
