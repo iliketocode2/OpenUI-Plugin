@@ -1,13 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="760" height="200" viewBox="0 0 760 200" role="img" aria-label="OWUI Agent">
   <defs>
     <linearGradient id="plate" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#0a84e0"/>
-      <stop offset="1" stop-color="#005fb8"/>
+      <stop offset="0" stop-color="#1f2a44"/>
+      <stop offset="1" stop-color="#0f1626"/>
     </linearGradient>
   </defs>
   <rect width="760" height="200" rx="36" fill="url(#plate)"/>
-  <g transform="translate(40 34) scale(5.5)" fill="none" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M12 3l7.5 4.3v8.4L12 20l-7.5-4.3V7.3z"/><path d="M9 10.5l2 2 4-4"/><path d="M8 16h8"/>
+  <g transform="translate(15 1) scale(0.703125)">
+    <path d="M56 68h144a20 20 0 0 1 20 20v76a20 20 0 0 1-20 20h-84l-36 30v-30h-24a20 20 0 0 1-20-20V88a20 20 0 0 1 20-20z" fill="#2f8cff"/>
+    <g fill="none" stroke="#ffffff" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"><path d="M66 106l20 18-20 18"/><path d="M110 104v24a17 17 0 0 0 34 0v-24"/><path d="M174 104v41"/></g>
   </g>
   <text x="194" y="128" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="92" font-weight="700" letter-spacing="-3" fill="#ffffff">OWUI Agent</text>
 </svg>
