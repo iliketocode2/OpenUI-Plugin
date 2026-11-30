@@ -321,6 +321,7 @@ function planReady(state: ViewState): boolean {
 function Transcript({ items, busy, planReady }: { items: TranscriptItem[]; busy: boolean; planReady: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
+  const firstReplyId = items.find((t) => t.kind === 'assistant')?.id;
   const onScroll = () => {
     const el = ref.current;
     if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
@@ -341,7 +342,7 @@ function Transcript({ items, busy, planReady }: { items: TranscriptItem[]; busy:
     <main class="transcript" ref={ref} onScroll={onScroll} onClick={onClick} aria-label="Conversation" tabIndex={0}>
       {!items.length && <p class="empty">Ask a question to start.</p>}
       {items.map((item) => (
-        <Item key={item.id} item={item} busy={busy} />
+        <Item key={item.id} item={item} busy={busy} firstReply={item.id === firstReplyId} />
       ))}
       {planReady && (
         <div class="plan-actions">
@@ -359,7 +360,7 @@ function time(ts: number): string {
   return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
-function Item({ item, busy }: { item: TranscriptItem; busy: boolean }) {
+function Item({ item, busy, firstReply }: { item: TranscriptItem; busy: boolean; firstReply: boolean }) {
   switch (item.kind) {
     case 'user':
       return (
@@ -373,7 +374,7 @@ function Item({ item, busy }: { item: TranscriptItem; busy: boolean }) {
         </article>
       );
     case 'assistant':
-      return <AssistantItem item={item} />;
+      return <AssistantItem item={item} firstReply={firstReply} />;
     case 'tool':
       return <ToolCard item={item} />;
     case 'question':
@@ -433,7 +434,7 @@ function Item({ item, busy }: { item: TranscriptItem; busy: boolean }) {
   }
 }
 
-function AssistantItem({ item }: { item: Extract<TranscriptItem, { kind: 'assistant' }> }) {
+function AssistantItem({ item, firstReply }: { item: Extract<TranscriptItem, { kind: 'assistant' }>; firstReply: boolean }) {
   const html = useMemo(() => renderMarkdown(item.text), [item.text]);
   const thinking = item.streaming && !item.text;
   return (
@@ -450,7 +451,12 @@ function AssistantItem({ item }: { item: Extract<TranscriptItem, { kind: 'assist
           <div class="reasoning-body plain">{item.reasoning}</div>
         </details>
       )}
-      {thinking && !item.reasoning && <div class="pending">Waiting for the model…</div>}
+      {thinking && !item.reasoning && (
+        <div class="pending">
+          {/* The server loads the model and reads the agent's instructions before the first reply, so it is the slowest. */}
+          {firstReply ? 'Waiting for the model… The first reply always takes the longest while the server loads it.' : 'Waiting for the model…'}
+        </div>
+      )}
       {item.text && <div class="msg-body markdown" dangerouslySetInnerHTML={{ __html: html }} />}
       {item.interrupted && <div class="interrupted">{item.interrupted}</div>}
     </article>

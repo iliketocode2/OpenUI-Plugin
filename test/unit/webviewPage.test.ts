@@ -360,6 +360,15 @@ describe('chat view page', () => {
     expect(values).toEqual(['third', 'second\nmessage', 'first message', 'first message', 'second\nmessage', 'third', 'my draft']);
   });
 
+  it('explains that the first reply is the slowest, and keeps later waits short', async () => {
+    const waiting = (id: string): TranscriptItem => ({ id, kind: 'assistant', text: '', reasoning: '', ts: 1, streaming: true });
+    await send({ type: 'state', state: viewState([waiting('a1')], true) });
+    await expect.poll(() => page.locator('.pending').textContent()).toBe('Waiting for the model… The first reply always takes the longest while the server loads it.');
+    const done: TranscriptItem = { id: 'a1', kind: 'assistant', text: 'Hi.', reasoning: '', ts: 1, streaming: false };
+    await send({ type: 'state', state: viewState([done, { id: 'u2', kind: 'user', text: 'next', ts: 2 }, waiting('a2')], true) });
+    await expect.poll(() => page.locator('.pending').textContent()).toBe('Waiting for the model…');
+  });
+
   it('copies a finished answer without its thinking, and offers no copy while it streams', async () => {
     const answer = (streaming: boolean): TranscriptItem => ({ id: 'a1', kind: 'assistant', text: '<think>hmm</think>Use **npm test**.', reasoning: '', ts: 1, streaming });
     await send({ type: 'state', state: viewState([answer(true)], true) });
