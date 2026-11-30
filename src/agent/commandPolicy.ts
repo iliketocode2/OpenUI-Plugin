@@ -54,7 +54,13 @@ const SAFE_ENV = new Set(['CI', 'NODE_ENV', 'FORCE_COLOR', 'NO_COLOR', 'DEBUG', 
 const RISKY_FLAGS = [
   '--script-shell', '--node-options', '--require', '--import', '--loader', '--experimental-loader', '--eval', '--exec', '--upload-pack',
   '--receive-pack', '--ext-diff', '--output', '--config', '--userconfig', '--globalconfig', '--prefix',
+  // go test/vet/build run the program these name (go accepts them with one dash too, which is normalized below).
+  '--toolexec', '--vettool', '--overlay',
+  // git grep opens matches in the program this names.
+  '--open-files-in-pager',
 ];
+// Git short flags that name a program to run, glued to their value or not: git grep -Ocalc, -O calc.
+const RISKY_SHORT = /^-O/;
 
 export function splitSegments(command: string): { segments: string[]; complex: boolean } {
   const segments: string[] = [];
@@ -251,9 +257,13 @@ function canAutoApprove(command: string): boolean {
       const [name, value] = [words[i]!.slice(0, words[i]!.indexOf('=')), words[i]!.slice(words[i]!.indexOf('=') + 1)];
       if (!SAFE_ENV.has(name) || !/^[\w.,:-]*$/.test(value)) return false;
     }
+    const isGit = programName(words[i] ?? '') === 'git';
     for (const arg of words.slice(i + 1)) {
       if (leavesWorkspace(arg)) return false;
-      if (RISKY_FLAGS.some((f) => arg === f || arg.startsWith(`${f}=`))) return false;
+      // -exec and --exec are the same flag to go and many other tools.
+      const flag = /^-[A-Za-z][\w-]+/.test(arg) ? `-${arg}` : arg;
+      if (RISKY_FLAGS.some((f) => flag === f || flag.startsWith(`${f}=`))) return false;
+      if (isGit && RISKY_SHORT.test(arg)) return false;
     }
   }
   return true;

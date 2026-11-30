@@ -58,7 +58,7 @@ For models served by Ollama, turn on the model's **Usage** capability in Open We
 
 | Setting | Default | Purpose |
 |---|---|---|
-| `owuiAgent.baseUrl` | `http://localhost:3000` | Your Open WebUI URL; the only network destination. |
+| `owuiAgent.baseUrl` | (none; required) | Your Open WebUI URL, for example `http://localhost:8080`; the only network destination. |
 | `owuiAgent.models` | `{}` | Per model: `contextSize` (sent to Ollama as `num_ctx`; default 16384), `vision`, `local`, `thinking`. |
 | `owuiAgent.shell.windows` / `.posix` | `auto` | Shell for commands. On Windows, `auto` uses Git Bash when installed, otherwise PowerShell. |
 | `owuiAgent.commands.allowlist` | `[]` | Command prefixes that run without asking, for example `npm test`. User settings only. |

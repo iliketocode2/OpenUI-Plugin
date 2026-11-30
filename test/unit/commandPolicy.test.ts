@@ -35,6 +35,26 @@ describe('allowlist matching', () => {
     expect(isAllowlisted('git status', [])).toBe(false);
   });
 
+  it('refuses flags that make an allow-listed tool run another program', () => {
+    const list = ['go test', 'go vet', 'go build', 'git grep', 'find'];
+    for (const c of [
+      'go test -exec calc ./...',
+      'go test --exec=calc ./...',
+      'go test -toolexec=calc ./...',
+      'go build -toolexec calc',
+      'go vet -vettool=./x',
+      'go build -overlay=o.json',
+      'git grep -Ocalc foo',
+      'git grep -O calc foo',
+      'git grep --open-files-in-pager=calc foo',
+      'find . -exec calc',
+    ]) {
+      expect(isAllowlisted(c, list), c).toBe(false);
+    }
+    expect(isAllowlisted('go test ./...', list)).toBe(true);
+    expect(isAllowlisted('git grep -n foo', list)).toBe(true);
+  });
+
   it('never auto-allows commands that always prompt, even if allow-listed', () => {
     expect(isAllowlisted('git push origin main', ['git push', 'git'])).toBe(false);
     expect(isAllowlisted('git commit -m x', ['git'])).toBe(false);

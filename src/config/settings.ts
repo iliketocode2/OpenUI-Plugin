@@ -26,7 +26,9 @@ export interface Settings {
 export function readSettings(): Settings {
   const c = vscode.workspace.getConfiguration(SECTION);
   return {
-    baseUrl: c.get<string>('baseUrl', 'http://localhost:3000'),
+    // No default: localhost:3000 is also where most web dev servers run, and the API key would be sent to whatever
+    // answers there.
+    baseUrl: c.get<string>('baseUrl', ''),
     models: c.get<Record<string, ModelOverride>>('models', {}),
     stallTimeoutSeconds: c.get<number>('request.stallTimeoutSeconds', 300),
     firstResponseTimeoutSeconds: c.get<number>('request.firstResponseTimeoutSeconds', 1200),

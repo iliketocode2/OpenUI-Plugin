@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **`owuiAgent.baseUrl` no longer defaults to `http://localhost:3000`.** That is also where most web dev servers run, so the API key could be sent to one of them. If you relied on the old default, set the URL in Settings. Until it is set, the chat view asks for it.
+- On Windows, network and device paths (`\\host\share`, `//host/share`, `\\?\UNC\…`) are refused before they are touched. Windows would otherwise contact that host, before any approval, and the host name could carry data out. Long paths to local drives (`\\?\C:\…`) still work.
+- On Windows, path names that end in a dot or a space are refused. Windows strips them, so `.vscode./tasks.json` could get past the approval that `.vscode` needs.
+- Allow-listed commands no longer run without asking when they carry a flag that runs another program: `-exec`, `-toolexec`, `-vettool` and `-overlay` (with one or two dashes), and `git grep -O` / `--open-files-in-pager`.
+- AGENTS.md, project memory and workspace skills that are links to files outside the workspace are not loaded, so a cloned repository cannot put a file such as `~/.aws/credentials` into the prompt. Links inside the workspace (AGENTS.md → CLAUDE.md) still work.
+- Commands on Windows search PATH only (`NoDefaultCurrentDirectoryInExePath`), so an approved `git status` under cmd.exe cannot run a `git.bat` that the repository ships.
+- The extension is disabled in untrusted (Restricted Mode) and virtual workspaces, as declared in its manifest.
+- The step limit and the command and request timeouts can only be set in user settings, like the other agent settings, so a workspace cannot raise them.
+
 ## 0.3.0 — 2026-11-28
 
 - A task list the agent leaves unfinished at the end of a run is collapsed, dimmed and labelled "not updated by the agent", so an abandoned list no longer looks like current progress (small models often create a list and never update it). It shows normally again while the agent runs, and is saved with the session.

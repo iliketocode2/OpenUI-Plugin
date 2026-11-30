@@ -23,6 +23,16 @@
   ],
   "main": "./dist/extension.js",
   "activationEvents": [],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "The agent runs shell commands and follows instructions from workspace files (AGENTS.md, skills, project memory), so it only runs in trusted workspaces."
+    },
+    "virtualWorkspaces": {
+      "supported": false,
+      "description": "The agent needs local files and a local shell."
+    }
+  },
   "contributes": {
     "viewsContainers": {
       "activitybar": [
@@ -153,8 +163,8 @@
       "properties": {
         "owuiAgent.baseUrl": {
           "type": "string",
-          "default": "http://localhost:3000",
-          "markdownDescription": "Base URL of your Open WebUI instance. The extension sends network requests **only** to this origin.",
+          "default": "",
+          "markdownDescription": "Base URL of your Open WebUI instance, for example `http://localhost:8080` or `https://openwebui.example.com`. The extension sends network requests **only** to this origin.",
           "scope": "application"
         },
         "owuiAgent.models": {
@@ -185,7 +195,8 @@
           "type": "integer",
           "default": 300,
           "minimum": 10,
-          "description": "Abort a model request when the stream goes silent for this many seconds after it has started responding."
+          "description": "Abort a model request when the stream goes silent for this many seconds after it has started responding.",
+          "scope": "application"
         },
         "owuiAgent.shell.windows": {
           "type": "string",
@@ -216,7 +227,8 @@
           "default": 120,
           "minimum": 5,
           "maximum": 3600,
-          "description": "Default timeout for run_command. The agent can request a longer one per command."
+          "description": "Default timeout for run_command. The agent can request a longer one per command.",
+          "scope": "application"
         },
         "owuiAgent.commands.allowlist": {
           "type": "array",
@@ -232,13 +244,15 @@
           "default": 50,
           "minimum": 1,
           "maximum": 500,
-          "description": "Model turns per request before the agent pauses and asks to continue."
+          "description": "Model turns per request before the agent pauses and asks to continue.",
+          "scope": "application"
         },
         "owuiAgent.request.firstResponseTimeoutSeconds": {
           "type": "integer",
           "default": 1200,
           "minimum": 30,
-          "description": "How long to wait for the model to start responding. CPU-only servers may need minutes to load a model or read a long prompt."
+          "description": "How long to wait for the model to start responding. CPU-only servers may need minutes to load a model or read a long prompt.",
+          "scope": "application"
         },
         "owuiAgent.skills.userDir": {
           "type": "string",

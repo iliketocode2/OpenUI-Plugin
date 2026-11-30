@@ -29,7 +29,9 @@ export function isLoopbackHost(hostname: string): boolean {
 
 export function parseBaseUrl(raw: string): BaseUrl {
   const trimmed = raw.trim();
-  if (!trimmed) throw new InvalidBaseUrlError('The Open WebUI base URL is not set.');
+  if (!trimmed) {
+    throw new InvalidBaseUrlError('Set the address of your Open WebUI server first: Open settings, then OWUI Agent: Base URL (for example http://localhost:8080).');
+  }
   let url: URL;
   try {
     url = new URL(trimmed);

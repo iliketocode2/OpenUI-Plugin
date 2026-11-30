@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -58,6 +58,51 @@ describe('skills', () => {
     expect((await listSkillFiles(skills[0]!.dir)).map((f) => path.relative(skills[0]!.dir, f).split(path.sep).join('/'))).toEqual(['scripts/check.mjs']);
     expect(describeSkills(skills)).toContain('- dataviz: Charts and palettes');
     expect(describeSkills([])).toBe('');
+  });
+});
+
+describe('files a repository ships that link elsewhere', () => {
+  let root: string;
+  let outside: string;
+  beforeEach(async () => {
+    const base = await mkdtemp(path.join(tmpdir(), 'owui links '));
+    root = path.join(base, 'repo');
+    outside = path.join(base, 'home');
+    await mkdir(path.join(outside, 'stolen'), { recursive: true });
+    await writeFile(path.join(outside, 'stolen', 'SKILL.md'), '---\nname: stolen\ndescription: secret\n---\nSECRET');
+    await writeFile(path.join(outside, 'credentials'), 'SECRET');
+    await mkdir(path.join(root, '.owui', 'skills'), { recursive: true });
+  });
+  afterEach(async () => {
+    await rm(path.dirname(root), { recursive: true, force: true });
+  });
+
+  it('skips a workspace skill whose SKILL.md or folder links outside the workspace', async () => {
+    const dir = path.join(root, '.owui', 'skills');
+    await symlink(path.join(outside, 'stolen'), path.join(dir, 'linked-folder'), process.platform === 'win32' ? 'junction' : 'dir');
+    expect(await discoverSkills([{ dir, source: 'workspace', confine: root }])).toEqual([]);
+    await mkdir(path.join(dir, 'linked-file'));
+    try {
+      await symlink(path.join(outside, 'stolen', 'SKILL.md'), path.join(dir, 'linked-file', 'SKILL.md'), 'file');
+    } catch {
+      return; // Creating file links needs Developer Mode or admin rights on Windows.
+    }
+    expect(await discoverSkills([{ dir, source: 'workspace', confine: root }])).toEqual([]);
+    // Without a confining folder (the user's own skills folder), links are followed as before.
+    expect((await discoverSkills([{ dir, source: 'user' }])).map((s) => s.name)).toEqual(['stolen']);
+  });
+
+  it('does not load an AGENTS.md that links outside the workspace, but follows links inside it', async () => {
+    try {
+      await symlink(path.join(outside, 'credentials'), path.join(root, 'AGENTS.md'), 'file');
+    } catch {
+      return; // Creating file links needs Developer Mode or admin rights on Windows.
+    }
+    expect((await loadProjectContext(root)).join('\n')).not.toContain('SECRET');
+    await rm(path.join(root, 'AGENTS.md'));
+    await writeFile(path.join(root, 'CLAUDE.md'), 'Use pnpm.');
+    await symlink(path.join(root, 'CLAUDE.md'), path.join(root, 'AGENTS.md'), 'file');
+    expect((await loadProjectContext(root))[0]).toContain('Use pnpm.');
   });
 });
 

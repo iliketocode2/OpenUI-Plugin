@@ -169,7 +169,7 @@ Every request passes through [`src/net/egress.ts`](src/net/egress.ts), which ref
 | Requirement | Minimum | Check | Get it |
 |---|---|---|---|
 | VS Code | 1.96 | `code --version` | [code.visualstudio.com](https://code.visualstudio.com/) |
-| Open WebUI | a server you can reach, with API keys enabled | `curl http://localhost:3000/api/version` (your address) | [docs.openwebui.com](https://docs.openwebui.com) |
+| Open WebUI | a server you can reach, with API keys enabled | `curl http://localhost:8080/api/version` (your address) | [docs.openwebui.com](https://docs.openwebui.com) |
 | A model with tool calling | recent Qwen, Llama 3.1+, Mistral or similar; under ~7B parameters often struggles | it appears in the chat view's model picker | for example [Ollama](https://ollama.com), served through Open WebUI |
 | Chrome or Edge *(optional)* | any installed version | only for the browser tool | the extension never downloads a browser |
 
@@ -245,7 +245,7 @@ Releases are published from version tags by CI; see [docs/RELEASING.md](docs/REL
 
 | Setting | Default | Purpose |
 |---|---|---|
-| `owuiAgent.baseUrl` | `http://localhost:3000` | Your Open WebUI URL; the only network destination. |
+| `owuiAgent.baseUrl` | (none; required) | Your Open WebUI URL, for example `http://localhost:8080`; the only network destination. |
 | `owuiAgent.models` | `{}` | Per model: `contextSize` (sent to Ollama as `num_ctx`; default 16384), `vision`, `local`, `thinking`. |
 | `owuiAgent.shell.windows` / `.posix` | `auto` | Shell for commands. On Windows, `auto` uses Git Bash when installed, otherwise PowerShell. |
 | `owuiAgent.commands.allowlist` | `[]` | Command prefixes that run without asking, for example `npm test`. User settings only. |
