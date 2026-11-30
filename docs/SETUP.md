@@ -4,9 +4,11 @@ OWUI Agent is a coding agent for VS Code that talks **only** to your own [Open W
 
 ## 1. Install the extension
 
-1. Build the package (`npm ci && npm run package`) or use a `.vsix` you were given.
-2. In VS Code: **Extensions** view → `…` menu → **Install from VSIX…** → pick `owui-agent-<version>.vsix`.
-3. Open the **OWUI Agent** view from the activity bar.
+1. In VS Code, open the **Extensions** view, search for `iliketocode2.owui-agent` and click **Install**. Or, from a terminal: `code --install-extension iliketocode2.owui-agent`. VSCodium and other editors that use Open VSX find it there under the same name.
+2. Without access to the stores: download `owui-agent-<version>.vsix` from [Releases](https://github.com/iliketocode2/OpenUI-Plugin/releases), then **Extensions** view → `…` menu → **Install from VSIX…**. To build it yourself: `npm ci && npm run package`.
+3. Open the **OWUI Agent** view (the chat bubble with `>UI`) from the activity bar.
+
+The extension runs only in folders you trust (it is off in Restricted Mode), because the agent runs commands and follows instructions from files such as `AGENTS.md`.
 
 Requirements: VS Code 1.96 or newer, and optionally Google Chrome or Microsoft Edge (for the local browser tool; no browser is ever downloaded).
 
@@ -144,6 +146,12 @@ Search queries still leave your infrastructure through SearXNG to the search eng
 ## 6. The local browser tool
 
 With your installed Chrome or Edge, the agent can open your dev server (for example `http://localhost:3000`), take screenshots, read the rendered page, check console errors, click and type, resize the viewport and switch light/dark mode. It only opens `localhost`, `127.0.0.1` and `::1` (add LAN dev hosts with `owuiAgent.browser.extraHosts`), uses a fresh temporary profile per session, and blocks every request to other hosts — including the browser's own background traffic to Google or Microsoft, which is sent to a local proxy that refuses it. Turn it off with `owuiAgent.browser.enabled`.
+
+## Troubleshooting connections
+
+- **"Set the address of your Open WebUI server first"**: set **OWUI Agent › Base URL**. There is no default.
+- **A certificate error with an HTTPS server whose certificate comes from your company's or your own certificate authority**: start VS Code with the environment variable `NODE_EXTRA_CA_CERTS` set to the path of that authority's certificate file (PEM), so the extension trusts it.
+- **You are behind an HTTP proxy**: the extension connects to Open WebUI directly and does not use proxy settings, so the server must be reachable without one (for example on your LAN or over a VPN).
 
 ## 7. Where your data lives
 

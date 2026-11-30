@@ -1,9 +1,9 @@
 ---
 name: dataviz
-description: Guide for building charts and dashboards with accessible colour palettes. Use for any chart, graph, plot or dashboard, or when choosing series colours. Includes a palette validator script to run before finishing.
+description: Guide for building charts and dashboards with accessible color palettes. Use for any chart, graph, plot or dashboard, or when choosing series colors. Includes a palette validator script to run before finishing.
 ---
 
-# Data visualisation
+# Data visualization
 
 ## 1. Pick the form from the question
 
@@ -17,12 +17,12 @@ description: Guide for building charts and dashboards with accessible colour pal
 
 Start axes at zero for bars. Do not use dual y-axes, 3-D effects or decorative gradients.
 
-## 2. Colour
+## 2. Color
 
-- Use colour only to encode data. One series → one neutral or accent colour.
+- Use color only to encode data. One series → one neutral or accent color.
 - Categorical: at most 6–8 hues; beyond that, group into "Other" or use small multiples.
 - Sequential data: one hue varying in lightness. Diverging data: two hues around a neutral midpoint.
-- Never rely on colour alone: add direct labels, markers or patterns.
+- Never rely on color alone: add direct labels, markers or patterns.
 - Make light and dark themes both work: test the palette against each background.
 
 **Before finishing, validate every categorical palette** with the bundled script:
@@ -31,13 +31,13 @@ Start axes at zero for bars. Do not use dual y-axes, 3-D effects or decorative g
 node <skill folder>/validate_palette.mjs --background "#ffffff" "#0072B2" "#D55E00" "#009E73" "#CC79A7"
 ```
 
-(That example, from the Okabe–Ito palette, passes on both white and `#111827`. Many popular palettes do not: blue next to purple, or green next to pink, often collapse for colour-blind readers.)
+(That example, from the Okabe–Ito palette, passes on both white and `#111827`. Many popular palettes do not: blue next to purple, or green next to pink, often collapse for color-blind readers.)
 
 Run it again with the dark background (e.g. `--background "#111827"`). It exits with code 1 and explains which pairs fail. Fix the palette and re-run until it passes. Report the final results to the user.
 
 What it checks:
-- every colour has at least 3:1 contrast with the background (WCAG 2.1, non-text contrast);
-- every pair of colours is clearly distinguishable (CIEDE2000 ΔE ≥ 15 for normal vision, ≥ 8 under simulated protanopia, deuteranopia and tritanopia).
+- every color has at least 3:1 contrast with the background (WCAG 2.1, non-text contrast);
+- every pair of colors is clearly distinguishable (CIEDE2000 ΔE ≥ 15 for normal vision, ≥ 8 under simulated protanopia, deuteranopia and tritanopia).
 
 ## 3. Text and interaction
 

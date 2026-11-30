@@ -79,7 +79,7 @@ describe('browser tool egress (headless Chrome/Edge)', () => {
     expect(session.channelUsed).toMatch(/chrome|msedge/);
   }, 90_000);
 
-  it('reads text, interacts, resizes and switches colour scheme', async () => {
+  it('reads text, interacts, resizes and switches color scheme', async () => {
     await session.type('#name', 'sovereign', false);
     await session.click('#go');
     expect(await session.text('#msg')).toBe('hello sovereign');

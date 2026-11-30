@@ -168,7 +168,7 @@ function stripEnvPrefix(tokens: string[]): string[] {
   return tokens.slice(i);
 }
 
-/** The segment as the program will see it: env prefix removed, program name normalised, Git global options dropped. */
+/** The segment as the program will see it: env prefix removed, program name normalized, Git global options dropped. */
 function normalizedWords(segment: string): string[] {
   const words = stripEnvPrefix(shellWords(segment));
   if (!words.length) return words;

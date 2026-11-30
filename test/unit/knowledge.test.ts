@@ -10,8 +10,8 @@ import { createToolEnv, type TestEnv } from '../helpers/toolContext';
 
 describe('parseFrontmatter', () => {
   it('reads simple, quoted and block values and returns the body', () => {
-    const r = parseFrontmatter('﻿---\r\nname: data-viz\r\ndescription: "Charts: colours, \\"palettes\\""\r\nnotes: |\r\n  line one\r\n  line two\r\nfolded: >\r\n  a\r\n  b\r\nother: plain # comment\r\n---\r\n# Body\r\n');
-    expect(r.data).toEqual({ name: 'data-viz', description: 'Charts: colours, "palettes"', notes: 'line one\nline two', folded: 'a b', other: 'plain' });
+    const r = parseFrontmatter('﻿---\r\nname: data-viz\r\ndescription: "Charts: colors, \\"palettes\\""\r\nnotes: |\r\n  line one\r\n  line two\r\nfolded: >\r\n  a\r\n  b\r\nother: plain # comment\r\n---\r\n# Body\r\n');
+    expect(r.data).toEqual({ name: 'data-viz', description: 'Charts: colors, "palettes"', notes: 'line one\nline two', folded: 'a b', other: 'plain' });
     expect(r.body).toBe('# Body\r\n');
   });
 

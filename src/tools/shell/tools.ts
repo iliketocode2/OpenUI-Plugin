@@ -80,7 +80,7 @@ async function runCommand(args: RunArgs, shell: ShellSpec, cwd: string, where: s
 
   const t = truncateMiddle(proc.output.all().trimEnd(), ctx.settings.maxOutputChars);
   ctx.update({ output: tail(t.text), exitCode: proc.exitCode ?? null });
-  if (outcome === 'aborted' || ctx.signal.aborted) return fail(`Command cancelled by the user.\n${t.text}`);
+  if (outcome === 'aborted' || ctx.signal.aborted) return fail(`Command canceled by the user.\n${t.text}`);
   const timedOut = outcome === 'timeout';
   const status = `${timedOut ? `Timed out after ${timeoutMs / 1000}s and was killed.` : `Exit code ${proc.exitCode}.`} Ran in ${where}.`;
   const body = t.text ? `\n${t.text}` : '\n(no output)';

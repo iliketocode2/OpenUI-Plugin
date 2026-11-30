@@ -16,6 +16,9 @@ function fail(message) {
   process.exit(1);
 }
 
+// The VS Code Marketplace and Open VSX accept only major.minor.patch, so a version such as 0.4.0-beta.1 could reach
+// GitHub but never the stores. Pre-releases use an odd minor version instead; see docs/RELEASING.md.
+if (!/^\d+\.\d+\.\d+$/.test(version)) fail(`The version ${version} in package.json is not major.minor.patch. The stores accept only plain versions such as 0.4.0.`);
 if (tag !== `v${version}`) fail(`The tag "${tag}" does not match package.json, whose version is ${version}. Tag the release v${version}, or bump the version first.`);
 
 const lines = readFileSync(join(root, 'CHANGELOG.md'), 'utf8').split(/\r?\n/);
