@@ -154,6 +154,32 @@ describe('automatic compaction', () => {
     expect(t.session.transcript.some((x) => x.kind === 'error')).toBe(false);
   });
 
+  it('compacts before asking again when an empty reply comes with the context nearly full', async () => {
+    // Sized so that after three long answers the request is "nearly full" (80% of the context counting instructions
+    // and tools) but not yet over the automatic compaction threshold. If the system prompt grows a lot, adjust it.
+    const t = await harness({ override: { contextSize: 13500 } });
+    for (let i = 0; i < 3; i++) {
+      mock.enqueue(say(longAnswer(i)));
+      await t.session.send(`question ${i}`, t.ctx);
+    }
+    const before = mock.chatRequests().length;
+    mock.enqueue(say(''), say('- Goal: answer questions\n- State: three answers given'), say('final answer'));
+    await t.session.send('question 3', t.ctx);
+    // The empty reply, then the summary request (no tools), then the same question again on the compacted wire.
+    expect(mock.chatRequests().length - before).toBe(3);
+    expect(body(before).tools).toBeDefined();
+    expect(String(body(before + 1).messages[0]!.content)).toMatch(/compress the history of a coding session/);
+    expect(String(body(before + 2).messages[1]!.content).startsWith(SUMMARY_PREFIX)).toBe(true);
+    expect(String(body(before + 2).messages.at(-1)!.content)).toContain('question 3');
+    const notices = t.session.transcript.filter((x) => x.kind === 'notice').map((x) => x.text);
+    expect(notices).toContainEqual(expect.stringMatching(/empty reply with the context nearly full\. Compacting/));
+    expect(notices).toContainEqual(expect.stringMatching(/^Compacted the conversation: summarized/));
+    const items = t.session.transcript;
+    const retried = items.findIndex((x) => x.kind === 'notice' && /nearly full/.test(x.text));
+    expect(items.findIndex((x) => x.kind === 'assistant' && x.text === 'final answer')).toBeGreaterThan(retried);
+    expect(items.some((x) => x.kind === 'warning' && /empty reply/.test(x.text))).toBe(false);
+  });
+
   it('keeps the conversation unchanged when summarizing fails', async () => {
     const t = await harness({ override: { contextSize: 14000 }, maxRetries: 0 });
     for (let i = 0; i < 4; i++) {

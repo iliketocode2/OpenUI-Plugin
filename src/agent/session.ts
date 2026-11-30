@@ -514,6 +514,7 @@ export class AgentSession {
     const runStarted = Date.now();
     // The agent is working on the list again; it only counts as stale if this run also leaves it unfinished.
     this.todosStale = false;
+    let askedAgain = false;
     try {
       for (let iteration = 0; ; iteration++) {
         if (signal.aborted) break;
@@ -522,6 +523,25 @@ export class AgentSession {
           break;
         }
         const turn = await this.modelTurn(ctx, signal);
+        // An empty reply is usually the model running out of room when the context is nearly full, and sometimes a
+        // fluke. Ask once more, after compacting if the context was crowded, instead of leaving the user to resend.
+        if (turn?.empty && !signal.aborted) {
+          if (askedAgain) {
+            this.pushWarning(
+              'The model returned an empty reply again. Try rephrasing the request, start a new session, or raise the context size by clicking the context meter.',
+            );
+            break;
+          }
+          askedAgain = true;
+          log.warn(`${ctx.model.id}: empty reply${turn.empty.crowded ? ' with the context nearly full' : ''}; asking again.`);
+          this.pushNotice(
+            turn.empty.crowded
+              ? 'The model returned an empty reply with the context nearly full. Compacting the conversation, then asking again.'
+              : 'The model returned an empty reply. Asking it again.',
+          );
+          if (turn.empty.crowded) await this.maybeCompact(ctx, signal, true);
+          continue;
+        }
         if (!turn || !turn.calls.length) break;
         const proceed = await this.executeCalls(turn.calls, ctx, signal);
         if (!proceed) break;
@@ -587,7 +607,8 @@ export class AgentSession {
     return undefined;
   }
 
-  private async modelTurn(ctx: RunContext, signal: AbortSignal): Promise<{ calls: PendingCall[] } | undefined> {
+  /** `empty` is set when the model sent neither text nor tool calls; `crowded` when the context was nearly full then. */
+  private async modelTurn(ctx: RunContext, signal: AbortSignal): Promise<{ calls: PendingCall[]; empty?: { crowded: boolean } } | undefined> {
     await this.maybeCompact(ctx, signal);
     if (signal.aborted) return undefined;
     const { system, defs } = await this.prompt(ctx);
@@ -695,9 +716,9 @@ export class AgentSession {
       });
     } else if (content.trim()) {
       this.wire.push({ role: 'assistant', content });
-    } else if (!calls.length) {
-      this.pushWarning('The model returned an empty reply. Try asking again.');
     }
+    // Nothing at all: the run asks again (see run()). Nothing goes on the wire, so the retry sends the same request.
+    const empty = !calls.length && !content.trim();
     item.text = item.text.trim() ? item.text : '';
     if (!item.text && !item.reasoning) this.removeItem(item);
     const ended = Date.now();
@@ -712,7 +733,7 @@ export class AgentSession {
       this.pushWarning('The model stopped because it reached its output limit. Ask it to continue, or raise the limit in Open WebUI.');
     }
     this.events.changed();
-    return { calls };
+    return { calls, ...(empty ? { empty: { crowded: verdict.kind === 'near' } } : {}) };
   }
 
   private async executeCalls(calls: PendingCall[], ctx: RunContext, signal: AbortSignal): Promise<boolean> {
