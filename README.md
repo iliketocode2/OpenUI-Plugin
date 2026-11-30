@@ -99,7 +99,7 @@ Use the auto-accept modes only on repositories you trust: instructions hidden in
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/how-it-works-dark.svg">
-    <img src="assets/how-it-works-light.svg" width="900" alt="How OWUI Agent connects: the agent in VS Code sends every request through one egress guard, which allows only your Open WebUI server; Open WebUI serves your model and, if you enable it, web search through your SearXNG. Requests to any other host are refused. The optional browser tool opens only localhost pages in your own Chrome or Edge. Commands you approve run in your own shell, outside the guard.">
+    <img src="assets/how-it-works-light.svg" width="900" alt="How OWUI Agent connects. On your machine, VS Code and OWUI Agent send every request through the egress guard, whose only allowed destination is your Open WebUI server; on your server, Open WebUI serves your model and, optionally, web search through your SearXNG. The guard refuses every other host: no telemetry, analytics, crash reports, update checks, CDNs or fonts. Dashed arrows lead to the opt-in browser tool, which uses your Chrome or Edge on localhost only and asks once per address and port, and to your shell, where commands you approve run outside the guard.">
   </picture>
 </p>
 

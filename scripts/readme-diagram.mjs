@@ -25,11 +25,19 @@ function encode(text) {
 const source = readFileSync(path.join(assets, 'how-it-works.puml'), 'utf8');
 for (const [name, dark] of [['light', 0], ['dark', 1]]) {
   const text = source.replace(/^@startuml.*$/m, (line) => `${line}\n!$DARK = ${dark}`);
-  const res = await fetch(SERVER + encode(text), { headers: { 'User-Agent': 'readme-diagram-script' } });
-  const svg = await res.text();
-  if (!res.ok || !svg.includes('<svg') || /Syntax Error|Cannot find/i.test(svg)) {
-    throw new Error(`PlantUML could not render the ${name} diagram (HTTP ${res.status}): ${svg.slice(0, 300)}`);
+  // The public server sometimes returns the same diagram squashed into a narrow column (its instances seem to differ),
+  // without any error, so a render that is far too narrow is requested again.
+  let svg = '';
+  let width = 0;
+  for (let attempt = 1; attempt <= 6 && width < 800; attempt++) {
+    const res = await fetch(SERVER + encode(text), { headers: { 'User-Agent': 'readme-diagram-script' } });
+    svg = await res.text();
+    if (!res.ok || !svg.includes('<svg') || /Syntax Error|Cannot find/i.test(svg)) {
+      throw new Error(`PlantUML could not render the ${name} diagram (HTTP ${res.status}): ${svg.slice(0, 300)}`);
+    }
+    width = Number(/width="(\d+)px"/.exec(svg)?.[1] ?? 0);
   }
+  if (width < 800) throw new Error(`The ${name} diagram kept coming back only ${width}px wide; try again later, or check assets/how-it-works.puml.`);
   writeFileSync(path.join(assets, `how-it-works-${name}.svg`), svg);
   console.log(`wrote assets/how-it-works-${name}.svg`);
 }

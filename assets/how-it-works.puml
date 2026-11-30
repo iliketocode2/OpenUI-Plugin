@@ -1,92 +1,120 @@
 @startuml how-it-works
 ' How OWUI Agent connects, for the README's "Privacy and safety" section.
-' Rendered twice, to assets/how-it-works-light.svg and how-it-works-dark.svg: set $DARK to 1 for the dark version.
-' Colors are VS Code's Light Modern and Dark Modern, as in the README's screenshots.
+' Rendered twice by scripts/readme-diagram.mjs, to assets/how-it-works-light.svg and how-it-works-dark.svg.
+' Colors come from the logo (assets/icon.svg): the navy plate #1f2a44 → #0f1626, the #2f8cff bubble and white type.
+' PlantUML gives only a bare "Syntax Error" for a plain colon in a label, and for keywords such as "agent" used as
+' names. Keep variable names from being prefixes of each other, and give colors as literals in the light and dark
+' blocks. The script retries when the server returns a squashed render, which it sometimes does for no reason.
 
 !if %not(%variable_exists("$DARK"))
 !$DARK = 0
 !endif
 
+' Shared by both versions: the logo's blue and white.
+!$BRAND = "#2f8cff"
+!$WHITE = "#ffffff"
+
 !if $DARK == 1
-!$BG = "#181818"
-!$BOX = "#1f1f1f"
-!$FG = "#e8e8e8"
-!$SOFT = "#cccccc"
-!$LINE = "#3c3c3c"
-!$FAINT = "#9d9d9d"
-!$GUARD_LINE = "#4daafc"
-!$GUARD_FILL = "#14273a"
-!$SERVER_LINE = "#89d185"
-!$SERVER_FILL = "#1a2a1a"
-!$BLOCKED_LINE = "#f14c4c"
-!$BLOCKED_FILL = "#3a1d1d"
+!$PAGE = "#0f1626"
+!$ZONE_FILL = "#16203a"
+!$ZONE_LINE = "#2b3a5c"
+!$BOX_FILL = "#1f2a44"
+!$BOX_LINE = "#34466e"
+!$TITLE = "#f2f5fa"
+!$TEXT = "#c3cee0"
+!$MUTED = "#8494b2"
+!$SERVER = "#12305c"
+!$REFUSED_FILL = "#3a1f2a"
+!$REFUSED_LINE = "#ff6b6b"
+' The logo blue, deepened so white text on it stays readable (about 5:1), with a lighter rim.
+!$GUARD_FILL = "#1c64d6"
+!$GUARD_RIM = "#8cc0ff"
 !else
-!$BG = "#f8f8f8"
-!$BOX = "#ffffff"
-!$FG = "#1f1f1f"
-!$SOFT = "#3b3b3b"
-!$LINE = "#d4d4d4"
-!$FAINT = "#767676"
-!$GUARD_LINE = "#005fb8"
-!$GUARD_FILL = "#e8f1fb"
-!$SERVER_LINE = "#388a34"
-!$SERVER_FILL = "#ebf4ea"
-!$BLOCKED_LINE = "#c42b1c"
-!$BLOCKED_FILL = "#fbeceb"
+!$PAGE = "#ffffff"
+!$ZONE_FILL = "#f4f7fc"
+!$ZONE_LINE = "#d5deec"
+!$BOX_FILL = "#ffffff"
+!$BOX_LINE = "#c9d5e8"
+!$TITLE = "#1f2a44"
+!$TEXT = "#3d4a63"
+!$MUTED = "#6b7891"
+!$SERVER = "#e8f2ff"
+!$REFUSED_FILL = "#fff1f1"
+!$REFUSED_LINE = "#d93636"
+!$GUARD_FILL = "#1f2a44"
+!$GUARD_RIM = "#2f8cff"
 !endif
 
-skinparam backgroundColor $BG
-skinparam defaultFontName "Segoe UI"
-skinparam defaultFontSize 14
+skinparam backgroundColor $PAGE
+skinparam defaultFontName Arial
+skinparam defaultFontSize 13
 skinparam shadowing false
-skinparam roundCorner 14
-skinparam nodesep 40
-skinparam ranksep 60
-skinparam ArrowColor $FAINT
-skinparam ArrowThickness 1.6
-skinparam ArrowFontColor $SOFT
+skinparam roundCorner 16
+skinparam nodesep 36
+skinparam ranksep 56
+skinparam padding 4
+skinparam ArrowColor $BRAND
+skinparam ArrowThickness 1.8
+skinparam ArrowFontColor $MUTED
 skinparam ArrowFontSize 12
 skinparam rectangle {
-  BackgroundColor $BOX
-  BorderColor $LINE
-  FontColor $SOFT
-  StereotypeFontColor $FAINT
+  BackgroundColor $BOX_FILL
+  BorderColor $BOX_LINE
+  BorderThickness 1.2
+  FontColor $TEXT
 }
+' The two places that are yours: a soft tinted area with its name in small capitals.
+skinparam rectangle<<zone>> {
+  BackgroundColor $ZONE_FILL
+  BorderColor $ZONE_LINE
+  BorderStyle dashed
+  FontColor $MUTED
+  FontSize 12
+  FontStyle bold
+}
+' The egress guard looks like the logo: white on navy with the brand blue around it (on a navy page, white on blue).
 skinparam rectangle<<guard>> {
   BackgroundColor $GUARD_FILL
-  BorderColor $GUARD_LINE
-  BorderThickness 2
+  BorderColor $GUARD_RIM
+  BorderThickness 2.5
+  FontColor $WHITE
 }
 skinparam rectangle<<server>> {
-  BackgroundColor $SERVER_FILL
-  BorderColor $SERVER_LINE
+  BackgroundColor $SERVER
+  BorderColor $BRAND
 }
-skinparam rectangle<<blocked>> {
-  BackgroundColor $BLOCKED_FILL
-  BorderColor $BLOCKED_LINE
+skinparam rectangle<<refused>> {
+  BackgroundColor $REFUSED_FILL
+  BorderColor $REFUSED_LINE
+  BorderThickness 1.5
 }
 skinparam rectangle<<outside>> {
-  BackgroundColor $BG
-  BorderColor $FAINT
   BorderStyle dashed
+  BorderColor $MUTED
 }
 hide stereotype
 
-rectangle "<size:16><b><color:$FG>VS Code: OWUI Agent</color></b></size>\nagent loop and tools\nasks before edits and commands\ncheckpoints for rewind" as vscodeBox
-rectangle "<size:16><b><color:$FG>Egress guard</color></b></size>\nthe only destination is\nyour Open WebUI server\nredirects checked again" as guardBox <<guard>>
-rectangle "<size:16><b><color:$FG>Your Open WebUI</color></b></size>\nmodels and chat completions\noptional web search\nthrough your SearXNG" as owuiBox <<server>>
-rectangle "<size:16><b><color:$FG>Your model</color></b></size>\nserved by Open WebUI,\nfor example Ollama\non your own hardware" as modelBox
+rectangle "YOUR MACHINE" as machineZone <<zone>> {
+  rectangle "<size:15><b><color:$TITLE>VS Code + OWUI Agent</color></b></size>\nplans, edits and runs tests\nasks before edits and commands\nkeeps checkpoints for rewind" as vscodeBox
+  rectangle "<size:15><b>Egress guard</b></size>\nthe one way out of the extension\nonly your Open WebUI address\nredirects checked again" as guardBox <<guard>>
+  rectangle "<size:15><b><color:$TITLE>Browser tool</color></b></size>  <size:11><color:$MUTED>opt-in</color></size>\nyour Chrome or Edge, localhost only\nasks once per address and port" as browserBox
+  rectangle "<size:15><b><color:$TITLE>Your shell</color></b></size>\ncommands you approve run here\nwith your privileges, outside the guard\n(npm install, git push)" as shellBox <<outside>>
+}
 
-rectangle "<size:16><b><color:$BLOCKED_LINE>Any other host is refused</color></b></size>\nno telemetry, analytics,\nupdate checks, CDNs\nor font downloads" as refusedBox <<blocked>>
-rectangle "<size:16><b><color:$FG>Browser tool (opt-in)</color></b></size>\nyour Chrome or Edge, localhost only\nasks once per local address and port\nother hosts go to a refusing proxy" as browserBox
-rectangle "<size:16><b><color:$FG>Outside the guard, commands you approve</color></b></size>\nthey run in your shell with your privileges\nand can reach the internet like any program\n(npm install, git push)" as commandsBox <<outside>>
+rectangle "YOUR SERVER" as serverZone <<zone>> {
+  rectangle "<size:15><b><color:$TITLE>Open WebUI</color></b></size>\nmodels and chat completions\noptional web search\nthrough your SearXNG" as owuiBox <<server>>
+  rectangle "<size:15><b><color:$TITLE>Your model</color></b></size>\nfor example Ollama\non your own hardware" as modelBox <<server>>
+}
 
-' Explicit directions: the main path runs left to right, the side channels hang below it.
-vscodeBox -right-> guardBox
-guardBox -right-> owuiBox
+rectangle "<size:15><b><color:$REFUSED_LINE>Every other host is refused</color></b></size>\nno telemetry, analytics or crash reports\nno update checks, CDNs or fonts" as refusedBox <<refused>>
+
+vscodeBox -right-> guardBox : every request
+guardBox -right-> owuiBox : allowed
 owuiBox -right-> modelBox
-guardBox -down[$BLOCKED_LINE]-> refusedBox : blocked
+guardBox -down[$REFUSED_LINE]-> refusedBox : blocked
 vscodeBox -down[dashed]-> browserBox
-owuiBox -down[hidden]-> commandsBox
+vscodeBox -down[dashed]-> shellBox
+
+caption <color:$MUTED>Solid arrows carry every request the extension makes. Dashed ones are optional, or run outside the guard.</color>
 
 @enduml
