@@ -85,6 +85,23 @@ describe('StreamAssembler with synthetic streams', () => {
     expect(a.finish()).toMatchObject({ reasoning: 'why', content: 'Qwen closes its reasoning with </think>.' });
   });
 
+  it('moves a draft answer before a line-ending </think> into the reasoning, so the answer is not shown twice', () => {
+    // Seen with qwen through Ollama: reasoning in its own field, then a draft of the answer, </think>, and the answer.
+    const a = new StreamAssembler();
+    a.pushChunk({ choices: [{ index: 0, delta: { reasoning_content: 'The user asks about a badge.' } }] });
+    for (const content of ['It means X. </th', 'ink>\n\nIt means X.']) a.pushChunk({ choices: [{ index: 0, delta: { content } }] });
+    expect(a.finish()).toMatchObject({ reasoning: 'The user asks about a badge.\n\nIt means X.', content: 'It means X.' });
+  });
+
+  it('keeps a line-ending </think> that is inside code', () => {
+    for (const content of ['Templates end with:\n```\n</think>\n```', 'The tag is `</think>`\nas shown.']) {
+      const a = new StreamAssembler();
+      a.pushChunk({ choices: [{ index: 0, delta: { reasoning_content: 'why' } }] });
+      a.pushChunk({ choices: [{ index: 0, delta: { content } }] });
+      expect(a.finish(), content).toMatchObject({ reasoning: 'why', content });
+    }
+  });
+
   it('keeps tool calls apart when a server numbers every call 0', () => {
     const a = new StreamAssembler();
     a.pushChunk({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'c1', function: { name: 'read_file', arguments: '{"path":' } }] } }] });

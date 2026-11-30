@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The agent's instructions now describe OWUI Agent's own interface: the header badges ("Local", "Unverified", the "Web:" labels), the header controls, the message box and the buttons on messages and approval cards. Asked what "Unverified" means, a model used to invent an answer; it now explains that the model isn't marked as running on infrastructure you control, and says it doesn't know about anything not listed. This adds about 400 tokens to each request.
+- An answer no longer appears twice when a model writes a draft of it after its reasoning, then `</think>` and the answer again (seen with Qwen through Ollama). The draft is moved into the reasoning panel. A `</think>` that is only mentioned in a sentence or shown in code stays in the answer.
+
 ## 0.6.2 — 2026-11-30
 
 - Risky flags are recognized when shortened, too. npm and Git accept any unambiguous start of a long option, so `npm test --prefi=node_modules/x` meant `--prefix` and ran another package's script without asking. Any shortening that could stand for a risky flag now asks. npm's `--ws` and pnpm's `-F`, `-r` and `--recursive` ask as well.
