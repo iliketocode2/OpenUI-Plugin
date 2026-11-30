@@ -35,6 +35,14 @@ describe('allowlist matching', () => {
     expect(isAllowlisted('git status', [])).toBe(false);
   });
 
+  it('treats PowerShell drives and provider paths as leaving the workspace, but not script names with a colon', () => {
+    const list = ['Get-Content', 'Get-ChildItem', 'npm run'];
+    for (const c of ['Get-Content env:GITHUB_TOKEN', 'Get-ChildItem HKCU:\\Software', 'Get-ChildItem Cert:\\CurrentUser\\My', 'Get-Content Registry::HKEY_CURRENT_USER\\Software\\x', 'Get-ChildItem -Path Variable:', 'Get-Content -Path=Env:PATH']) {
+      expect(isAllowlisted(c, list), c).toBe(false);
+    }
+    for (const c of ['npm run test:unit', 'Get-Content src/a.ts', 'npm run lint:fix']) expect(isAllowlisted(c, list), c).toBe(true);
+  });
+
   it('refuses flags that make an allow-listed tool run another program', () => {
     const list = ['go test', 'go vet', 'go build', 'git grep', 'find'];
     for (const c of [

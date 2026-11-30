@@ -167,7 +167,7 @@
     "keybindings": [
       {
         "command": "owuiAgent.addSelection",
-        "key": "ctrl+alt+k",
+        "key": "ctrl+shift+alt+k",
         "mac": "cmd+alt+k",
         "when": "editorTextFocus"
       }

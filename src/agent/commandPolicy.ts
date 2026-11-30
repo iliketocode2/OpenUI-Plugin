@@ -232,6 +232,9 @@ function leavesWorkspace(arg: string): boolean {
   if (/^\/[A-Za-z?]{1,2}(:\S*)?$/.test(arg)) return false; // a cmd.exe switch such as /b or /T:x
   const value = arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : arg;
   if (/^([/\\~]|[A-Za-z]:)/.test(value) || /(^|[/\\])\.\.([/\\]|$)/.test(value)) return true;
+  // PowerShell's other drives (environment variables, the registry, certificates…) and provider paths such as
+  // Registry::HKEY_CURRENT_USER\… reach outside the workspace too. Only these names: "test:unit" is a script name.
+  if (/^(env|hkcu|hklm|hkcr|hku|hkcc|cert|variable|function|alias|wsman|temp):/i.test(value) || value.includes('::')) return true;
   // A value glued to its flag: -o/etc/x, -I../include, -oC:\x, --out../x.
   const glued = /^-{1,2}[A-Za-z][\w-]*?(?=[/\\~.]|[A-Za-z]:[/\\])/.exec(arg);
   if (glued) {

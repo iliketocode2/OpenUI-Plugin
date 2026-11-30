@@ -25,7 +25,7 @@ export interface UsageView {
 export type ToolStatus = 'pending' | 'awaiting-approval' | 'running' | 'done' | 'error' | 'denied' | 'cancelled';
 
 export interface ApprovalRequest {
-  kind: 'edit' | 'command' | 'read' | 'write' | 'web';
+  kind: 'edit' | 'command' | 'read' | 'write' | 'web' | 'browser';
   question: string;
   warnings: string[];
   allowAlways?: string;

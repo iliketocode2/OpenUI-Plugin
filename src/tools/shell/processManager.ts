@@ -42,6 +42,8 @@ const BUFFER_CHARS = 200_000;
 /** How long to wait for output to finish after the shell exits. 'close' waits for every process holding stdout or
  * stderr, so a child left running in the background (`cmd &`, `start /b`) would otherwise hold it forever. */
 const CLOSE_GRACE_MS = 500;
+/** How much of the latest output a wait_for pattern is tested against. */
+const WAIT_FOR_WINDOW = 16_000;
 
 /** Starts, watches and stops every command the agent runs, in the foreground or the background. */
 export class ProcessManager {
@@ -175,7 +177,9 @@ export class ProcessManager {
         resolve(r);
       };
       const check = () => {
-        if (opts.pattern && opts.pattern.test(`${entry.output.all()}${entry.partial()}`)) finish('matched');
+        // Only the recent output: earlier output was checked when it arrived, and testing everything again on every
+        // chunk would get slower the longer a chatty server runs.
+        if (opts.pattern && opts.pattern.test(`${entry.output.all()}${entry.partial()}`.slice(-WAIT_FOR_WINDOW))) finish('matched');
         else if (entry.exitCode !== undefined) finish('exited');
       };
       const onAbort = () => finish('aborted');

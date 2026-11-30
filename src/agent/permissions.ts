@@ -33,6 +33,17 @@ export function decide({ mode, access, allowlist, autoApproveSearches }: PolicyI
           editable: { label: access.action === 'search' ? 'Query' : 'URL', value: access.value },
         },
       };
+    case 'browser':
+      // In every mode, once per origin: local services such as database consoles or router pages often need no login,
+      // so opening one lets the agent click and type in it like you could.
+      return {
+        kind: 'ask',
+        request: {
+          kind: 'browser',
+          question: access.action === 'open' ? `Let the browser tool open ${access.origin}?` : `Let the browser tool click and type on ${access.origin}?`,
+          warnings: [`For the rest of this session the agent can open, click and type on any page of ${access.origin} without asking again. Allow it only for the app you are developing.`],
+        },
+      };
     case 'none':
       return { kind: 'allow' };
     case 'read': {

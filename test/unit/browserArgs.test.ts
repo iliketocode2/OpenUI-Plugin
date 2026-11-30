@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { disabledFeatures } from '../../src/browser/session';
+import { chromeArgs, disabledFeatures } from '../../src/browser/session';
 
 /** The features the installed Playwright disables, read from its own source, where they are listed one per line. */
 function playwrightDisabledFeatures(): string[] {
@@ -22,5 +22,14 @@ describe('browser launch flags', () => {
     expect(playwright).toContain('AvoidUnnecessaryBeforeUnloadCheckSync');
     const missing = playwright.filter((f) => !disabledFeatures().includes(f));
     expect(missing, 'add these to PLAYWRIGHT_DISABLED_FEATURES in src/browser/session.ts').toEqual([]);
+  });
+});
+
+describe('side channels around the proxy', () => {
+  it('limits WebRTC to the proxy and resolves only local and user-added host names', () => {
+    const args = chromeArgs(['devbox.lan', 'bad host, MAP * evil']);
+    expect(args).toContain('--webrtc-ip-handling-policy=disable_non_proxied_udp');
+    const rules = args.find((a) => a.startsWith('--host-resolver-rules='));
+    expect(rules).toBe('--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE *.localhost, EXCLUDE 127.0.0.1, EXCLUDE [::1], EXCLUDE devbox.lan');
   });
 });

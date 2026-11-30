@@ -108,13 +108,13 @@ An allow-listed command runs without asking only in its plain form. A redirectio
 | **Agent loop** | Tools to read, list, find and search files (ripgrep), write and edit files, run commands (Git Bash, PowerShell, cmd, bash, zsh), manage background processes such as dev servers, view images, keep a task list, and ask you questions |
 | **Diffs and rewind** | Every change as a diff, openable in VS Code's diff view; rewind code, conversation or both from any of your messages, with a warning for files you changed after the agent did |
 | **Command safety** | Commands ask unless allow-listed; redirection, substitution, nested shells, environment prefixes, paths outside the workspace and flags that run another program always ask |
-| **Project memory and skills** | `.owui/memory/MEMORY.md` and a root `AGENTS.md` load at the start of each session; skills are folders with a `SKILL.md` the model loads when relevant. Files a repository links to from outside the workspace are not loaded |
+| **Project memory and skills** | `.owui/memory/MEMORY.md` and a root `AGENTS.md` load at the start of each session; skills are folders with a `SKILL.md` the model loads when relevant, and your own skill wins over a repository's skill of the same name. Files a repository links to from outside the workspace are not loaded |
 | **Run summary** | after each run, a card the extension fills in from what it recorded, not from the model's report: files the agent changed, commands with their exit codes, warnings from command output (failed commands, npm audit findings, deprecated packages), and whether anything ran after the last file change |
 | **Context management** | `num_ctx` sent with every request; prompts that would not fit are compacted (old tool output first, then a model-written summary), or on demand with `/compact`; server-side truncation is detected and reported |
 | **Web search (opt-in)** | Through your Open WebUI server, ideally backed by your own SearXNG; you approve or edit every query and URL |
-| **Browser tool (opt-in)** | Opens your dev server in your installed Chrome or Edge to take screenshots, read the page and console errors, click and type, resize, and switch light/dark mode; only `localhost` pages |
+| **Browser tool (opt-in)** | Opens your dev server in your installed Chrome or Edge to take screenshots, read the page and console errors, click and type, resize, and switch light/dark mode; only `localhost` pages, and it asks once for each local address and port before opening or using it |
 | **History** | Conversations saved locally; search, resume, rename, delete and export them (Markdown or JSON) |
-| **Accessible UI** | Follows your VS Code theme (light, dark, high contrast); fully keyboard accessible: `Ctrl+Enter` sends, `Esc` stops, `Ctrl+Alt+K` adds the selection to the chat |
+| **Accessible UI** | Follows your VS Code theme (light, dark, high contrast); fully keyboard accessible: `Ctrl+Enter` sends, `Esc` stops, `Ctrl+Shift+Alt+K` (`Cmd+Alt+K` on macOS) adds the selection to the chat |
 
 Four **permission modes**, chosen at the bottom of the chat view:
 
@@ -151,7 +151,7 @@ Four **permission modes**, chosen at the bottom of the chat view:
   </picture>
 </p>
 
-Every request passes through [`src/net/egress.ts`](src/net/egress.ts), which refuses any origin other than your Open WebUI URL and any redirect away from it; a test fails if any other source file imports a network module. Diagnostics go to the **OWUI Agent** output channel without keys, prompts or file contents. The browser tool uses a throwaway profile and blocks every HTTP and WebSocket request to another host, including the browser's own background traffic to Google or Microsoft.
+Every request passes through [`src/net/egress.ts`](src/net/egress.ts), which refuses any origin other than your Open WebUI URL and any redirect away from it; a test fails if any other source file imports a network module. Diagnostics go to the **OWUI Agent** output channel without keys, prompts or file contents. The browser tool uses a throwaway profile and blocks every HTTP and WebSocket request to another host, including the browser's own background traffic to Google or Microsoft. WebRTC can't send UDP around that block, and host names other than local ones aren't looked up, so a page can't leak data through DNS either.
 
 File tools stay inside your workspace and the session's scratchpad unless you approve otherwise. A link inside the workspace that points elsewhere counts as outside. On Windows, network and device paths (`\\server\share`) are refused before they are opened, because opening one makes Windows contact that server. Names that end in a dot or a space are refused too, because Windows silently drops those characters. Commands on Windows run programs found on your PATH, never a same-named program the repository ships.
 
@@ -160,7 +160,6 @@ File tools stay inside your workspace and the session's scratchpad unless you ap
 >
 > - **The model's location.** It cannot tell whether a model in Open WebUI runs locally or is proxied to a cloud provider. Mark models that run on your own hardware as *local*; the header shows **Local** or **Unverified** accordingly.
 > - **Commands the agent runs.** Commands you approve, and allow-listed commands that run without asking, execute in your shell with your privileges and can reach the internet like any program you run (for example `npm install` or `git push`).
-> - **WebRTC.** UDP traffic from a page in the browser tool is not blocked yet.
 
 ---
 
