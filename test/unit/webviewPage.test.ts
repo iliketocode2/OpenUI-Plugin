@@ -397,6 +397,27 @@ describe('chat view page', () => {
     await expect.poll(() => page.locator('.pending').textContent()).toBe('Waiting for the model…');
   });
 
+  it('keeps the draft when text is added from the editor or a recalled message is resent', async () => {
+    await send({ type: 'state', state: viewState([{ id: 'u1', kind: 'user', text: 'old question', ts: 1 }]) });
+    await page.click('#prompt');
+    await page.keyboard.type('my draft');
+    await caretTo('start');
+    await page.keyboard.press('ArrowUp');
+    expect(await page.inputValue('#prompt')).toBe('old question');
+    // Add to chat while browsing goes back to the draft and adds the text there.
+    await send({ type: 'insertText', text: '@src/a.ts ' });
+    await expect.poll(() => page.inputValue('#prompt')).toBe('my draft\n@src/a.ts ');
+
+    // Resending a recalled message keeps the draft in the history, just below the resent message.
+    await caretTo('start');
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('Control+Enter');
+    expect((await posted('send')).map((m) => m.text)).toEqual(['old question']);
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('ArrowUp');
+    expect(await page.inputValue('#prompt')).toBe('my draft\n@src/a.ts ');
+  });
+
   it('offers to replace a rejected API key, and explains a connection with no models', async () => {
     const rejected = viewState([]);
     rejected.connection = { ...rejected.connection, status: 'error', hasKey: true, keyRejected: true, error: 'Open WebUI rejected the API key (HTTP 401).' };

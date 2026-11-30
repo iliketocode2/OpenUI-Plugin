@@ -62,9 +62,21 @@ const RISKY_FLAGS = [
 // Git short flags that name a program to run, glued to their value or not: git grep -Ocalc, -O calc.
 const RISKY_SHORT = /^-O/;
 // Package managers run the scripts of whichever package.json these point at, for example one in node_modules.
+// --ws is npm's shorthand for --workspaces; pnpm's -F is --filter and -r runs the script in every workspace package.
 const PACKAGE_MANAGERS = new Set(['npm', 'pnpm', 'yarn']);
-const RISKY_PACKAGE_FLAGS = ['--workspace', '--workspaces', '--dir', '--cwd', '--filter'];
-const RISKY_PACKAGE_SHORT = /^-[Cw]/;
+const RISKY_PACKAGE_FLAGS = ['--workspace', '--workspaces', '--ws', '--dir', '--cwd', '--filter', '--recursive'];
+const RISKY_PACKAGE_SHORT = /^-[CwFr]/;
+
+/**
+ * Whether a long option is one of the risky flags, also when shortened: npm (nopt) and git accept any unambiguous
+ * prefix of a long option, so --prefi is --prefix and --open-files-in-pag is --open-files-in-pager. A prefix of at
+ * least two letters that could expand to a risky flag counts, which may also catch a harmless flag; that one asks.
+ */
+function namesRiskyFlag(arg: string, risky: readonly string[]): boolean {
+  if (!arg.startsWith('--')) return false;
+  const name = arg.split('=')[0]!;
+  return risky.some((f) => f === name || (name.length >= 4 && f.startsWith(name)));
+}
 
 export function splitSegments(command: string): { segments: string[]; complex: boolean } {
   const segments: string[] = [];
@@ -273,9 +285,9 @@ function canAutoApprove(command: string): boolean {
       if (leavesWorkspace(arg)) return false;
       // -exec and --exec are the same flag to go and many other tools.
       const flag = /^-[A-Za-z][\w-]+/.test(arg) ? `-${arg}` : arg;
-      if (RISKY_FLAGS.some((f) => flag === f || flag.startsWith(`${f}=`))) return false;
+      if (namesRiskyFlag(flag, RISKY_FLAGS)) return false;
       if (isGit && RISKY_SHORT.test(arg)) return false;
-      if (packageFlags && (RISKY_PACKAGE_SHORT.test(arg) || RISKY_PACKAGE_FLAGS.some((f) => arg === f || arg.startsWith(`${f}=`)))) return false;
+      if (packageFlags && (RISKY_PACKAGE_SHORT.test(arg) || namesRiskyFlag(arg, RISKY_PACKAGE_FLAGS))) return false;
     }
   }
   return true;

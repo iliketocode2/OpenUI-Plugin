@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ENTRY_LIMIT, HISTORY_LIMIT, IDLE, caretAllows, remember, step, type Recall } from '../../webview/src/inputHistory';
+import { ENTRY_LIMIT, HISTORY_LIMIT, IDLE, caretAllows, keepDraft, remember, step, type Recall } from '../../webview/src/inputHistory';
 
 describe('message box history', () => {
   it('remembers sent messages newest first, moves a repeat to the front and ignores blank ones', () => {
@@ -48,7 +48,18 @@ describe('message box history', () => {
     expect(caretAllows('up', '', 0, 0)).toBe(true);
   });
 
-  it('does not remember very long messages', () => {
-    expect(remember(['a'], 'x'.repeat(ENTRY_LIMIT + 1))).toEqual(['a']);
+  it('does not remember very long messages, but keeps a long draft', () => {
+    const long = 'x'.repeat(ENTRY_LIMIT + 1);
+    expect(remember(['a'], long)).toEqual(['a']);
+    expect(keepDraft(['a'], { index: 0, draft: long })).toEqual([long, 'a']);
+    expect(keepDraft(['a'], IDLE)).toEqual(['a']);
+    expect(keepDraft(['a'], { index: 0, draft: '  ' })).toEqual(['a']);
+  });
+
+  it('steps down safely when the history shrank while it was shown', () => {
+    // Showing the third of three messages, then two disappear (a rewind, for example): Down shows the oldest left.
+    expect(step(['only'], { index: 2, draft: 'draft' }, 'down', 'gone')).toEqual({ recall: { index: 0, draft: 'draft' }, text: 'only' });
+    expect(step([], { index: 2, draft: 'draft' }, 'down', 'gone')).toEqual({ recall: IDLE, text: 'draft' });
+    expect(step(['a', 'b'], { index: 5, draft: 'd' }, 'down', 'x')).toEqual({ recall: { index: 1, draft: 'd' }, text: 'b' });
   });
 });

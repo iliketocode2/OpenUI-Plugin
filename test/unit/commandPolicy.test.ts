@@ -220,6 +220,32 @@ describe('allowlist bypass regressions', () => {
     // These run another package.json's scripts, for example one inside node_modules.
     for (const c of ['npm test -C node_modules/x', 'npm test -Cnode_modules/x', 'npm test -w x', 'npm test --workspace=x', 'npm test --workspaces']) blocked(c);
     for (const c of ['pnpm test --dir x', 'pnpm test --filter x', 'yarn test --cwd x']) expect(isAllowlisted(c, ['pnpm test', 'yarn test']), c).toBe(false);
+    for (const c of ['pnpm test -F x', 'pnpm test -r', 'pnpm test --recursive']) expect(isAllowlisted(c, ['pnpm test']), c).toBe(false);
+  });
+
+  it('catches risky long flags shortened the way npm and git accept them', () => {
+    // npm (nopt) and git expand any unambiguous prefix of a long option.
+    for (const c of [
+      'npm test --prefi=node_modules/foo',
+      'npm test --userconf=sub/x',
+      'npm test --script-shel=node',
+      'npm test --node-opt=--require=x',
+      'npm test --ws',
+      'npm test --workspa=x',
+      'git status --conf=x',
+    ]) {
+      blocked(c);
+    }
+    blocked('git grep --open-files-in-pag=calc foo', ['git grep']);
+    // Ordinary flags still match.
+    for (const [c, l] of [
+      ['npm test -- --watch', ['npm test']],
+      ['npm test --silent', ['npm test']],
+      ['git status --short', ['git status']],
+      ['npx tsc --noEmit', ['npx tsc']],
+    ] as const) {
+      expect(isAllowlisted(c, [...l]), c).toBe(true);
+    }
     expect(isAllowlisted('ls src', list)).toBe(true);
     expect(isAllowlisted('ls /b', ['ls'])).toBe(true);
   });
