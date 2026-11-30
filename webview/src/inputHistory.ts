@@ -16,9 +16,17 @@ export interface Recall {
 export const IDLE: Recall = { index: -1, draft: '' };
 
 /** Adds a sent message, newest first, without duplicates; an earlier copy moves to the front. */
-export function remember(entries: readonly string[], text: string): string[] {
-  if (!text.trim() || text.length > ENTRY_LIMIT) return [...entries];
+export function remember(entries: readonly string[], text: string, limit = ENTRY_LIMIT): string[] {
+  if (!text.trim() || text.length > limit) return [...entries];
   return [text, ...entries.filter((e) => e !== text)].slice(0, HISTORY_LIMIT);
+}
+
+/**
+ * When browsing ends other than by stepping back to the draft (an edit, a send, text added from the editor or a
+ * rewind), the draft typed before the first Up would be lost, so it becomes the newest entry, however long it is.
+ */
+export function keepDraft(entries: readonly string[], recall: Recall): string[] {
+  return recall.index >= 0 && recall.draft.trim() ? remember(entries, recall.draft, Infinity) : [...entries];
 }
 
 /**
@@ -45,6 +53,7 @@ export function step(
     return { recall: { index, draft }, text: entries[index]! };
   }
   if (recall.index === -1) return undefined;
-  const index = recall.index - 1;
+  // The history can shrink while it is shown (a rewind, another session), so never step past its end.
+  const index = Math.min(recall.index, entries.length) - 1;
   return index === -1 ? { recall: IDLE, text: recall.draft } : { recall: { index, draft: recall.draft }, text: entries[index]! };
 }

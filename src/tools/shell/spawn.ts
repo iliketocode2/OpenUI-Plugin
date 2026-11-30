@@ -7,8 +7,9 @@ export function commandEnv(base: NodeJS.ProcessEnv = process.env, platform: Node
   delete env.VSCODE_IPC_HOOK_CLI;
   // Git finds a bare repository (HEAD, config, objects/, refs/ in a plain folder) without a .git folder, so files the
   // agent may write without asking could plant a config whose core.fsmonitor runs a program on "git status". Only use
-  // a bare repository when one is named explicitly. Config from the environment counts as protected, so git honors it
-  // (Git 2.31 and later; older versions ignore these variables). Appended after any the user already set.
+  // a bare repository when one is named explicitly. Config from the environment counts as protected, so git honors it.
+  // safe.bareRepository needs Git 2.38 or later; older versions ignore it and stay unprotected. The cost: git run
+  // inside a real bare repository (repo.git) needs --git-dir. Appended after any config the user already set.
   const n = Math.max(0, Number.parseInt(env.GIT_CONFIG_COUNT ?? '0', 10) || 0);
   return {
     ...env,

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.2 — 2026-11-30
+
+- Risky flags are recognized when shortened, too. npm and Git accept any unambiguous start of a long option, so `npm test --prefi=node_modules/x` meant `--prefix` and ran another package's script without asking. Any shortening that could stand for a risky flag now asks. npm's `--ws` and pnpm's `-F`, `-r` and `--recursive` ask as well.
+- The message box keeps your draft in the remaining cases where browsing earlier messages could lose it. Text added from the editor while an earlier message is shown goes into your draft instead. Resending an earlier message keeps the draft in the history. A draft over 10,000 characters is kept. Fixed an error when the history shrank while an earlier message was shown.
+- The README says that with no folder open, allow-listed commands ask every time.
+
 ## 0.6.1 — 2026-11-30
 
 - Allow-listed commands run without asking only in the workspace. In the agent's scratchpad, where it writes files without asking, an allow-listed `npm test` or `git status` could run a `package.json` script or Git config the agent had just written, even in **Ask before edits**. They now ask, with a warning saying why.

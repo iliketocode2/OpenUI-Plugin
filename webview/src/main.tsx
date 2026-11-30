@@ -10,7 +10,7 @@ import { SummaryCard } from './Summary';
 import { QuestionCard, TodoPanel } from './Question';
 import { ToolCard } from './ToolCard';
 import { reducer } from './state';
-import { IDLE, caretAllows, remember, step, type Recall } from './inputHistory';
+import { IDLE, caretAllows, keepDraft, remember, step, type Recall } from './inputHistory';
 import { stripThinkTags } from '../../src/owui/reasoning';
 
 
@@ -535,15 +535,23 @@ function Composer({
   // Messages sent from this view, then any older ones in the open conversation (after a resume, for example).
   const entries = useMemo(() => pastMessages.reduceRight((acc, m) => (acc.includes(m) ? acc : [...acc, m]), sent), [sent, pastMessages]);
   insertRef.current = (insert: string) => {
+    // Text added from the editor (or a rewind) belongs with what the user was writing, not with a message they were
+    // only looking at in the history, so browsing goes back to the draft first.
+    const shown = recall.current;
     recall.current = IDLE;
-    setText((prev) => (prev && !prev.endsWith('\n') && !prev.endsWith(' ') ? `${prev}\n${insert}` : `${prev}${insert}`));
+    setText((current) => {
+      const prev = shown.index >= 0 ? shown.draft : current;
+      return prev && !prev.endsWith('\n') && !prev.endsWith(' ') ? `${prev}\n${insert}` : `${prev}${insert}`;
+    });
     inputRef.current?.focus();
   };
   const currentMode = MODES.find((m) => m.id === mode) ?? MODES[0]!;
   const send = () => {
     if (busy || disabled || !text.trim()) return;
     post({ type: 'send', text });
-    setSent((prev) => remember(prev, text));
+    // Resending a recalled message keeps the draft typed before Up, one entry below it.
+    const shown = recall.current;
+    setSent((prev) => remember(keepDraft(prev, shown), text));
     recall.current = IDLE;
     setText('');
   };
@@ -591,8 +599,8 @@ function Composer({
         onInput={(e) => {
           // Editing a recalled message makes it the draft; Up starts again from the newest message. What the user was
           // typing before they pressed Up would otherwise be lost, so it becomes the newest history entry.
-          const stashed = recall.current.index >= 0 ? recall.current.draft : '';
-          if (stashed.trim()) setSent((prev) => remember(prev, stashed));
+          const shown = recall.current;
+          if (shown.index >= 0) setSent((prev) => keepDraft(prev, shown));
           recall.current = IDLE;
           setText((e.target as HTMLTextAreaElement).value);
         }}
