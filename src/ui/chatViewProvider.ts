@@ -183,6 +183,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       case 'openLink':
         await openLinkWithConsent(m.href);
         return;
+      case 'copyText':
+        if (typeof m.text === 'string') await vscode.env.clipboard.writeText(m.text);
+        return;
     }
   }
 

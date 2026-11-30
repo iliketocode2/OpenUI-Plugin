@@ -79,7 +79,7 @@ code --install-extension owui-agent-*.vsix
 - **Local browser** *(opt-in)*: opens your dev server in your own Chrome or Edge to take screenshots, read the page and console, click and type. Local dev servers only.
 - **Private web search** *(opt-in)*: through your Open WebUI, ideally backed by your own SearXNG. You approve every query.
 - **History**: search, resume, rename and export past conversations (Markdown or JSON).
-- **Accessible**: follows your theme, including high contrast, and works fully from the keyboard: `Ctrl+Enter` sends, `Esc` stops, and `Ctrl+Shift+Alt+K` (`Cmd+Alt+K` on macOS) adds the selection to the chat.
+- **Accessible**: follows your theme, including high contrast, and works fully from the keyboard: `Ctrl+Enter` sends, `Up`/`Down` recall earlier messages, `Esc` stops, and `Ctrl+Shift+Alt+K` (`Cmd+Alt+K` on macOS) adds the selection to the chat.
 
 <details>
 <summary>Permission modes in detail</summary>

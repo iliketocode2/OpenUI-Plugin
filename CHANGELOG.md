@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Up and Down in the message box step through the messages you sent before, like a shell. Up recalls from the first line of the box and Down from the last, so the arrows still move the cursor inside a longer message. Down past the newest message gives back what you were typing.
+- Each finished answer has a **Copy** button that copies it as Markdown, without the model's thinking.
+
 ## 0.5.0 — 2026-11-30
 
 - The browser tool asks once for each local address and port (for example `http://localhost:5173`) before it opens a page there or clicks and types on one, in every permission mode. Local services such as database consoles or router pages often need no login, so opening one let the agent use it without asking.

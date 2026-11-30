@@ -203,6 +203,7 @@ export type FromWebview =
   | { type: 'rewind'; itemId: string; scope: RewindScope }
   | { type: 'review'; id: string; absolute?: string; decision: 'keep' | 'revert' }
   | { type: 'openLink'; href: string }
+  | { type: 'copyText'; text: string }
   | { type: 'listHistory'; query: string }
   | { type: 'resumeSession'; id: string }
   | { type: 'renameSession'; id: string }

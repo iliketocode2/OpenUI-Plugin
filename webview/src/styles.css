@@ -814,6 +814,17 @@ body.vscode-high-contrast .question {
   text-decoration: underline;
 }
 
+.copy {
+  margin-left: auto;
+  font-size: 0.95em;
+  opacity: 0.7;
+}
+
+.copy:hover,
+.copy:focus-visible {
+  opacity: 1;
+}
+
 .rewind {
   margin-left: auto;
   font-size: 0.95em;
