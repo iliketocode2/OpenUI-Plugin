@@ -22,7 +22,7 @@ function App() {
   useEffect(() => {
     const onMessage = (e: MessageEvent<ToWebview>) => {
       const msg = e.data;
-      if (msg.type === 'state' || msg.type === 'delta' || msg.type === 'toolUpdate') dispatch(msg);
+      if (msg.type === 'state' || msg.type === 'statePatch' || msg.type === 'delta' || msg.type === 'toolUpdate') dispatch(msg);
       else if (msg.type === 'insertText') insertRef.current(msg.text);
       else if (msg.type === 'showHistory') setHistory((h) => ({ ...h, open: true }));
       else if (msg.type === 'history') setHistory((h) => ({ ...h, entries: msg.entries, query: msg.query }));

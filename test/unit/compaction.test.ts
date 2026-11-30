@@ -104,6 +104,20 @@ describe('compact', () => {
     expect(String(r.wire[0]!.content)).toContain(`summary after ${calls.length}`);
   });
 
+  it('keeps every summary request bounded, even for one huge pasted message', async () => {
+    const pasted = `START ${'log line\n'.repeat(20_000)} END`;
+    const wire: WireMessage[] = [{ role: 'user', content: pasted }, { role: 'assistant', content: 'That is a long log.' }, ...nativeTurn(1, 200), ...nativeTurn(2, 200)];
+    const inputs: string[] = [];
+    const r = await compact(wire, { estimate, summarize: async (t) => (inputs.push(t), 'short') }, { ...opts, budget: 3000, maxChunkChars: 3000, force: true });
+    expect(r.stage).toBe('summarized');
+    // A message alone in its chunk may be up to 1.5 times the chunk size; the 160,000-character paste is cut to that.
+    for (const t of inputs) expect(t.length).toBeLessThanOrEqual(4500 + 300);
+    const first = inputs.join('\n');
+    expect(first).toContain('START');
+    expect(first).toContain('END');
+    expect(first).toMatch(/characters of this message left out of the summary input/);
+  });
+
   it('forced compaction keeps the last user request verbatim', async () => {
     const wire = [...nativeTurn(1, 200), ...nativeTurn(2, 200)];
     const r = await compact(wire, { estimate, summarize: async () => 'short' }, { ...opts, force: true });

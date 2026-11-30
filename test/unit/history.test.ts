@@ -77,6 +77,20 @@ describe('HistoryStore', () => {
     expect(await store.list()).toHaveLength(12);
   });
 
+  it('recovers entries that another window dropped from the index, and drops entries whose file is gone', async () => {
+    // Two windows with no folder open share the folder; each rewrites the whole index after saving.
+    const other = new HistoryStore(store.dir);
+    await store.save(record('a', 'One', 1));
+    await other.save(record('b', 'Two', 2));
+    // The race: this window read the index before the other window's save landed, and writes it back without "b".
+    await writeFile(path.join(store.dir, 'index.json'), JSON.stringify((await store.list()).filter((s) => s.id === 'a')));
+    expect((await store.list()).map((s) => s.id).sort()).toEqual(['a', 'b']);
+    expect(JSON.parse(await readFile(path.join(store.dir, 'index.json'), 'utf8'))).toHaveLength(2);
+    // The other window deleted "a"; this window's index still lists it.
+    await rm(path.join(store.dir, 'a.json'));
+    expect((await store.list()).map((s) => s.id)).toEqual(['b']);
+  });
+
   it('rejects unsafe session ids', async () => {
     await expect(store.save(record('../escape', 'x', 1))).rejects.toThrow(/Invalid session id/);
   });

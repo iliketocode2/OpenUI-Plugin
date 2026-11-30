@@ -170,6 +170,9 @@ export interface ViewState {
 
 export type ToWebview =
   | { type: 'state'; state: ViewState }
+  /** The state without its transcript, the ids of all transcript items in order, and the items that changed since
+   * the last state the page received. Items not in `changed` are the page's own copies. */
+  | { type: 'statePatch'; state: Omit<ViewState, 'transcript'>; order: string[]; changed: TranscriptItem[] }
   | { type: 'delta'; id: string; kind: 'content' | 'reasoning'; text: string }
   | { type: 'toolUpdate'; id: string; patch: ToolCardUpdate }
   | { type: 'insertText'; text: string }
