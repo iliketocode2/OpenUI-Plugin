@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import * as path from 'node:path';
+import { isReallyInside } from '../workspace/paths';
 
 export const OWUI_DIR = '.owui';
 export const MEMORY_DIR = path.join(OWUI_DIR, 'memory');
@@ -8,8 +9,11 @@ export const INDEX_HEADER = '# Project memory\n\nDurable facts about this projec
 
 const MAX_SECTION_CHARS = 8000;
 
-async function readCapped(file: string): Promise<string | undefined> {
+/** Reads a file the repository ships. It must really be inside `root`: AGENTS.md may link to CLAUDE.md next to it,
+ * but a link to ~/.aws/credentials would put that file in the prompt without asking. */
+async function readCapped(file: string, root: string): Promise<string | undefined> {
   try {
+    if (!isReallyInside(file, root)) return undefined;
     const text = (await readFile(file, 'utf8')).replace(/^\uFEFF/, '').trim();
     if (!text) return undefined;
     return text.length > MAX_SECTION_CHARS ? `${text.slice(0, MAX_SECTION_CHARS)}\n… [truncated; read the file for the rest]` : text;
@@ -21,9 +25,9 @@ async function readCapped(file: string): Promise<string | undefined> {
 export async function loadProjectContext(root: string | undefined): Promise<string[]> {
   if (!root) return [];
   const sections: string[] = [];
-  const agents = await readCapped(path.join(root, 'AGENTS.md'));
+  const agents = await readCapped(path.join(root, 'AGENTS.md'), root);
   if (agents) sections.push(`# Project instructions (AGENTS.md, written by the user)\n${agents}`);
-  const memory = await readCapped(path.join(root, MEMORY_DIR, MEMORY_INDEX));
+  const memory = await readCapped(path.join(root, MEMORY_DIR, MEMORY_INDEX), root);
   sections.push(
     memory
       ? `# Project memory (${MEMORY_DIR.split(path.sep).join('/')}/${MEMORY_INDEX})\nTopic files linked below can be read with read_file. Keep memory accurate with update_memory.\n${memory}`

@@ -1,5 +1,6 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import * as path from 'node:path';
+import { isReallyInside } from '../workspace/paths';
 import { parseFrontmatter } from './frontmatter';
 
 export interface Skill {
@@ -13,7 +14,9 @@ export interface Skill {
 const MAX_SKILL_BYTES = 256 * 1024;
 const MAX_DESCRIPTION = 300;
 
-export async function discoverSkills(roots: { dir: string; source: Skill['source'] }[]): Promise<Skill[]> {
+/** `confine`: a folder the skill files must really be inside, links followed. A cloned repository's skills are loaded
+ * without asking, so a SKILL.md that links to a file elsewhere on the disk must not be read. */
+export async function discoverSkills(roots: { dir: string; source: Skill['source']; confine?: string }[]): Promise<Skill[]> {
   const byName = new Map<string, Skill>();
   for (const root of roots) {
     let entries;
@@ -26,6 +29,7 @@ export async function discoverSkills(roots: { dir: string; source: Skill['source
       const dir = path.join(root.dir, e.name);
       const file = path.join(dir, 'SKILL.md');
       try {
+        if (root.confine && !isReallyInside(file, root.confine)) continue;
         const st = await stat(file);
         if (!st.isFile() || st.size > MAX_SKILL_BYTES) continue;
         const { data } = parseFrontmatter(await readFile(file, 'utf8'));

@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { processTool, runCommandTool, startProcessTool } from '../../src/tools/shell/tools';
+import { commandEnv } from '../../src/tools/shell/spawn';
 import { availableShells, createToolEnv, type TestEnv } from '../helpers/toolContext';
 
 const node = JSON.stringify(process.execPath.replace(/\\/g, '/'));
@@ -163,5 +164,12 @@ describe('background processes', () => {
     expect(env.processes.list().filter((p) => p.exitCode === undefined)).toHaveLength(2);
     await env.processes.stopAll();
     expect(env.processes.list()).toHaveLength(0);
+  });
+});
+
+describe('command environment', () => {
+  it('stops cmd.exe from running programs found in the workspace folder before PATH', () => {
+    expect(commandEnv({}, 'win32').NoDefaultCurrentDirectoryInExePath).toBe('1');
+    expect(commandEnv({}, 'linux').NoDefaultCurrentDirectoryInExePath).toBeUndefined();
   });
 });

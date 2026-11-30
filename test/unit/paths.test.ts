@@ -106,6 +106,21 @@ describe('PathGuard', () => {
     expect(guard.resolve(`\\\\?\\${path.join(ws, 'src', 'a.ts')}`).zone).toBe('workspace');
   });
 
+  it('refuses UNC and device paths on Windows before touching them, but allows long local paths', () => {
+    const win = new PathGuard(() => [ws], scratch, 'win32');
+    for (const p of ['\\\\attacker.example\\share\\x', '//attacker.example/share/x', '\\\\?\\UNC\\host\\share\\x', '\\\\.\\pipe\\x', '\\\\?\\GLOBALROOT\\x']) {
+      expect(() => win.resolve(p), p).toThrow(/Network and device paths/);
+    }
+    if (process.platform === 'win32') expect(win.resolve(`\\\\?\\${path.join(ws, 'src', 'a.ts')}`).zone).toBe('workspace');
+  });
+
+  it('refuses names ending in a dot or space on Windows, which Windows would silently strip', () => {
+    const win = new PathGuard(() => [ws], scratch, 'win32');
+    for (const p of ['.vscode./tasks.json', '.owui /memory/MEMORY.md', 'src/a.ts.', 'src. /a.ts']) expect(() => win.resolve(p), p).toThrow(/end in a dot or a space/);
+    expect(win.resolve('./src/../src/a.ts').zone).toBe('workspace');
+    expect(guard.resolve('../outside.txt').zone).toBe('outside');
+  });
+
   it('marks Git, VS Code and OWUI Agent configuration as control paths', () => {
     for (const f of ['.git/config', '.git/hooks/pre-commit', '.vscode/settings.json', 'sub/.git/config', '.owui/memory/MEMORY.md', '.owui/skills/x/SKILL.md']) expect(guard.resolve(f).control, f).toBe(true);
     for (const f of ['.gitignore', '.github/workflows/ci.yml', 'src/a.ts', 'docs/.vscodeignore', '.owuirc']) expect(guard.resolve(f).control, f).toBe(false);

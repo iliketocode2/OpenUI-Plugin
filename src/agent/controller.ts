@@ -684,8 +684,8 @@ export class AgentController implements vscode.Disposable {
       addAllowlistEntry: (entry) => addAllowlistEntry(entry),
       loadContext: async () => {
         const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-        const roots: { dir: string; source: 'workspace' | 'user' }[] = [];
-        if (root) roots.push({ dir: path.join(root, OWUI_DIR, 'skills'), source: 'workspace' });
+        const roots: { dir: string; source: 'workspace' | 'user'; confine?: string }[] = [];
+        if (root) roots.push({ dir: path.join(root, OWUI_DIR, 'skills'), source: 'workspace', confine: root });
         roots.push({ dir: this.deps.userSkillsDir(), source: 'user' });
         const [sections, skills] = await Promise.all([loadProjectContext(root), discoverSkills(roots)]);
         return { sections, skills };

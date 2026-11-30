@@ -54,8 +54,17 @@ export class PathGuard {
     const trimmed = input.trim().replace(/^["']|["']$/g, '');
     if (!trimmed) throw new Error('A path is required.');
     const expanded = trimmed === '~' || trimmed.startsWith('~/') || trimmed.startsWith('~\\') ? path.join(homeDir(), trimmed.slice(1)) : trimmed;
+    // A UNC or device path (\\host\share, //host/share, \\?\UNC\...) makes Windows contact that host as soon as the
+    // path is touched, before any approval, and the host name itself can carry data out. Refuse it before any file access.
+    if (this.windows && isRemoteOrDevicePath(expanded)) throw new Error(`Network and device paths are not supported: ${input}`);
     const from = base ?? this.primaryRoot() ?? this.scratchpad;
     const absolute = canonical(path.resolve(from, expanded));
+    if (this.windows && isRemoteOrDevicePath(absolute)) throw new Error(`Network and device paths are not supported: ${input}`);
+    // Windows drops a trailing dot or space from a name when it creates it, so ".vscode." would get past the checks
+    // below and still create .vscode.
+    if (this.windows && absolute.split(/[\\/]/).some((seg) => seg !== '.' && seg !== '..' && /[. ]$/.test(seg))) {
+      throw new Error(`Path names that end in a dot or a space are not supported on Windows: ${input}`);
+    }
     // NTFS alternate data streams (file.txt::$DATA, file.txt:hidden) bypass name-based checks.
     if (this.windows && absolute.replace(/^\\\\[?.]\\/, '').slice(2).includes(':')) throw new Error(`Paths with ":" after the drive letter are not supported: ${input}`);
     return this.classify(absolute);
@@ -86,12 +95,27 @@ export class PathGuard {
   }
 
   private within(child: string, parent: string): boolean {
-    const c = this.caseInsensitive ? child.toLowerCase() : child;
-    const p = this.caseInsensitive ? parent.toLowerCase() : parent;
-    if (c === p) return true;
-    const rel = path.relative(p, c);
-    return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel);
+    return isWithin(child, parent, this.caseInsensitive);
   }
+}
+
+/** A path that starts with two slashes, other than a long path to a local drive (\\?\C:\…, \\.\C:\…). */
+function isRemoteOrDevicePath(p: string): boolean {
+  return /^[\\/]{2}/.test(p) && !/^[\\/]{2}[?.][\\/][A-Za-z]:([\\/]|$)/.test(p);
+}
+
+function isWithin(child: string, parent: string, caseInsensitive: boolean): boolean {
+  const c = caseInsensitive ? child.toLowerCase() : child;
+  const p = caseInsensitive ? parent.toLowerCase() : parent;
+  if (c === p) return true;
+  const rel = path.relative(p, c);
+  return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
+/** Whether `file`, with links followed, is really inside `root`. Files a repository ships (AGENTS.md, skills, memory)
+ * are read without asking, so a link from one of them to ~/.aws/credentials must not be followed out of the root. */
+export function isReallyInside(file: string, root: string, platform: NodeJS.Platform = process.platform): boolean {
+  return isWithin(realPath(file), realPath(root), platform === 'win32' || platform === 'darwin');
 }
 
 function homeDir(): string {
