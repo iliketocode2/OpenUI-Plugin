@@ -34,10 +34,10 @@ Open the **OWUI Agent** view, pick a model from your Open WebUI server, and desc
   </picture>
 </p>
 <p align="center">
-  <em>The chat view waiting for approval to run the tests. This is the real view, rendered from <code>webview/src</code> in VS Code's Light and Dark Modern colours, with a sample conversation.</em>
+  <em>The chat view waiting for approval to run the tests. This is the real view, rendered from <code>webview/src</code> in VS Code's Light and Dark Modern colors, with a sample conversation.</em>
 </p>
 
-**Get started.** Needs VS Code 1.96 or newer and an Open WebUI server with an API key ([details](#prerequisites)):
+**Get started.** Needs VS Code 1.96 or newer and an Open WebUI server with an API key ([details](#prerequisites)). Listings on the VS Code Marketplace and Open VSX are on the way; until then, install the `.vsix` from the latest release:
 
 ```bash
 gh release download --repo iliketocode2/OpenUI-Plugin --pattern "*.vsix"   # the latest release (or download it from the Releases page)
@@ -46,9 +46,11 @@ code --install-extension owui-agent-*.vsix                                   # i
 
 Then, in VS Code:
 
-1. Set **OWUI Agent › Base URL** to your Open WebUI address.
+1. Set **OWUI Agent › Base URL** to your Open WebUI address, for example `http://localhost:8080`. There is no default, so the extension sends nothing until you set it, and the chat view asks for it until then.
 2. Run **OWUI Agent: Set API Key** from the Command Palette. The key goes to your operating system's keychain, never to `settings.json`.
-3. Open the **OWUI Agent** view in the activity bar and pick a model.
+3. Open the **OWUI Agent** view (the chat bubble with `>UI`) in the activity bar and pick a model.
+
+The agent runs commands and reads instructions from workspace files, so it only runs in folders you trust. It is turned off in Restricted Mode and in virtual workspaces.
 
 That's it. Describe a task, and everything the agent keeps stays **on your machine**:
 
@@ -89,7 +91,7 @@ $ curl -fsSL https://example.com/install.sh | sh
   ⚠ Downloads and runs a script from the internet.
 ```
 
-An allow-listed command runs without asking only in its plain form. A redirection to a file, a second command after `&&`, or a pipe into a shell makes it ask again, and the riskiest commands carry a warning however the program name is spelled (`git.exe`, `"git"`, `/usr/bin/git`).
+An allow-listed command runs without asking only in its plain form. A redirection to a file, a second command after `&&`, a pipe into a shell, or a flag that makes the tool run another program (`go test -exec`, `git grep -O`, `find -exec`) makes it ask again, and the riskiest commands carry a warning however the program name is spelled (`git.exe`, `"git"`, `/usr/bin/git`).
 
 ---
 
@@ -99,8 +101,8 @@ An allow-listed command runs without asking only in its plain form. A redirectio
 |---|---|
 | **Agent loop** | Tools to read, list, find and search files (ripgrep), write and edit files, run commands (Git Bash, PowerShell, cmd, bash, zsh), manage background processes such as dev servers, view images, keep a task list, and ask you questions |
 | **Diffs and rewind** | Every change as a diff, openable in VS Code's diff view; rewind code, conversation or both from any of your messages, with a warning for files you changed after the agent did |
-| **Command safety** | Commands ask unless allow-listed; redirection, substitution, nested shells, environment prefixes and paths outside the workspace always ask |
-| **Project memory and skills** | `.owui/memory/MEMORY.md` and a root `AGENTS.md` load at the start of each session; skills are folders with a `SKILL.md` the model loads when relevant |
+| **Command safety** | Commands ask unless allow-listed; redirection, substitution, nested shells, environment prefixes, paths outside the workspace and flags that run another program always ask |
+| **Project memory and skills** | `.owui/memory/MEMORY.md` and a root `AGENTS.md` load at the start of each session; skills are folders with a `SKILL.md` the model loads when relevant. Files a repository links to from outside the workspace are not loaded |
 | **Run summary** | after each run, a card the extension fills in from what it recorded, not from the model's report: files the agent changed, commands with their exit codes, warnings from command output (failed commands, npm audit findings, deprecated packages), and whether anything ran after the last file change |
 | **Context management** | `num_ctx` sent with every request; prompts that would not fit are compacted (old tool output first, then a model-written summary), or on demand with `/compact`; server-side truncation is detected and reported |
 | **Web search (opt-in)** | Through your Open WebUI server, ideally backed by your own SearXNG; you approve or edit every query and URL |
@@ -145,6 +147,8 @@ Four **permission modes**, chosen at the bottom of the chat view:
 
 Every request passes through [`src/net/egress.ts`](src/net/egress.ts), which refuses any origin other than your Open WebUI URL and any redirect away from it; a test fails if any other source file imports a network module. Diagnostics go to the **OWUI Agent** output channel without keys, prompts or file contents. The browser tool uses a throwaway profile and blocks every HTTP and WebSocket request to another host, including the browser's own background traffic to Google or Microsoft.
 
+File tools stay inside your workspace and the session's scratchpad unless you approve otherwise. A link inside the workspace that points elsewhere counts as outside. On Windows, network and device paths (`\\server\share`) are refused before they are opened, because opening one makes Windows contact that server. Names that end in a dot or a space are refused too, because Windows silently drops those characters. Commands on Windows run programs found on your PATH, never a same-named program the repository ships.
+
 > [!IMPORTANT]
 > What the extension cannot guarantee:
 >
@@ -177,9 +181,9 @@ Every request passes through [`src/net/egress.ts`](src/net/egress.ts), which ref
 
 ## Limitations
 
-- **Model quality.** Agent quality depends on the model. Small or heavily quantised models lose track of multi-step tasks.
+- **Model quality.** Agent quality depends on the model. Small or heavily quantized models lose track of multi-step tasks.
 - **Slow hardware.** On CPU-only machines each step can take minutes; turning off a reasoning model's **Thinking** in the header helps a lot.
-- **Command safety rules are a guardrail, not a sandbox.** The checks recognise common risky commands by their text. Review approvals carefully. Allow-listing a test or build runner (for example `npm test`) lets whatever the project defines as that script run without asking.
+- **Command safety rules are a guardrail, not a sandbox.** The checks recognize common risky commands by their text. Review approvals carefully. Allow-listing a test or build runner (for example `npm test`) lets whatever the project defines as that script run without asking.
 - **Rewind covers the agent's file edits only.** Files that commands create, change or delete (installs, generators, formatters, `rm`), files over 20 MB, and databases or services are not rewound. Use Git for anything you need to get back.
 - **Platforms.** Tested on Windows 11. macOS and Linux are supported by the code and the CI workflow but have not been tested on real machines yet.
 
@@ -230,9 +234,10 @@ Releases are published from version tags by CI; see [docs/RELEASING.md](docs/REL
 | [`prompts/`](prompts/) | the agent's instructions and the compaction prompt |
 | [`test/`](test/) | unit, egress, browser and VS Code integration tests, and a mock Open WebUI |
 | [`docs/`](docs/) | the [setup guide](docs/SETUP.md), [release steps](docs/RELEASING.md), and the extension's page inside VS Code |
-| [`examples/skills/`](examples/skills/) | the example data-visualisation skill |
+| [`examples/skills/`](examples/skills/) | the example data-visualization skill |
 | [`scripts/`](scripts/) | packaging, third-party notices, release notes, live checks and this README's art |
-| [`assets/`](assets/) | this README's images; [`scripts/readme-art.mjs`](scripts/readme-art.mjs) draws the logo and diagram |
+| [`assets/`](assets/) | this README's images, and [`icon.svg`](assets/icon.svg), the source of the store icon `media/icon.png`; [`scripts/readme-art.mjs`](scripts/readme-art.mjs) draws the logo and diagram |
+| [`media/`](media/) | the extension's icons: `icon.png` for the stores and `icon.svg` for the activity bar |
 
 </details>
 
@@ -249,16 +254,16 @@ Releases are published from version tags by CI; see [docs/RELEASING.md](docs/REL
 | `owuiAgent.models` | `{}` | Per model: `contextSize` (sent to Ollama as `num_ctx`; default 16384), `vision`, `local`, `thinking`. |
 | `owuiAgent.shell.windows` / `.posix` | `auto` | Shell for commands. On Windows, `auto` uses Git Bash when installed, otherwise PowerShell. |
 | `owuiAgent.commands.allowlist` | `[]` | Command prefixes that run without asking, for example `npm test`. User settings only. |
-| `owuiAgent.commands.timeoutSeconds` | `120` | Default command timeout. |
-| `owuiAgent.agent.maxIterations` | `50` | Model turns before the agent pauses and asks to continue. |
+| `owuiAgent.commands.timeoutSeconds` | `120` | Default command timeout. User settings only. |
+| `owuiAgent.agent.maxIterations` | `50` | Model turns before the agent pauses and asks to continue. User settings only. |
 | `owuiAgent.skills.userDir` | `~/.owui-agent/skills` | Personal skills folder. |
 | `owuiAgent.web.enabled` | `false` | Web search and fetch through Open WebUI. |
 | `owuiAgent.web.autoApproveSearches` | `false` | Send searches without asking; page fetches always ask. |
 | `owuiAgent.browser.enabled` | `false` | Localhost browser tool. |
 | `owuiAgent.browser.channel` | `auto` | Chrome or Edge. |
 | `owuiAgent.browser.extraHosts` | `[]` | Extra dev hosts the browser may open. |
-| `owuiAgent.request.firstResponseTimeoutSeconds` | `1200` | Wait for a slow (for example CPU-only) model to start answering. |
-| `owuiAgent.request.stallTimeoutSeconds` | `300` | Abort when a running response goes silent. |
+| `owuiAgent.request.firstResponseTimeoutSeconds` | `1200` | Wait for a slow (for example CPU-only) model to start answering. User settings only. |
+| `owuiAgent.request.stallTimeoutSeconds` | `300` | Abort when a running response goes silent. User settings only. |
 
 </details>
 
