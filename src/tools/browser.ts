@@ -17,6 +17,16 @@ interface BrowserArgs {
 
 let shotSeq = 0;
 
+/** The origin of an http(s) URL, or undefined for other URLs (the browser refuses those itself). */
+function originOf(raw: string): string | undefined {
+  try {
+    const u = new URL(raw);
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u.origin : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 async function screenshot(ctx: ToolContext, fullPage: boolean): Promise<ToolResult> {
   const shot = await ctx.browser().screenshot(fullPage);
   await mkdir(ctx.scratchpad, { recursive: true });
@@ -57,9 +67,16 @@ export const browserTool: Tool<BrowserArgs> = {
   title: (a) =>
     a.action === 'navigate' ? `Browser: open ${a.url ?? ''}` : a.action === 'click' || a.action === 'type' ? `Browser: ${a.action} ${a.selector ?? ''}` : `Browser: ${a.action.replace('_', ' ')}`,
   async prepare(args, ctx) {
+    // Ask once per local origin before the agent opens it or clicks and types on it; the page can also navigate
+    // itself to another local port, so clicks and typing check the page that is open now.
+    const approved = ctx.browserOrigins ?? new Set<string>();
+    const target = args.action === 'navigate' ? args.url : args.action === 'click' || args.action === 'type' ? ctx.browser().currentUrl() : undefined;
+    const origin = target ? originOf(target) : undefined;
+    const needsApproval = origin !== undefined && !approved.has(origin);
     return {
-      access: { kind: 'none' },
+      access: needsApproval ? { kind: 'browser', origin, action: args.action === 'navigate' ? 'open' : 'interact' } : { kind: 'none' },
       async execute() {
+        if (origin) approved.add(origin);
         const b = ctx.browser();
         switch (args.action) {
           case 'navigate': {

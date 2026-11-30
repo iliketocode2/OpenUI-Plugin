@@ -1,5 +1,6 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import * as path from 'node:path';
+import { log } from '../log';
 import { isReallyInside } from '../workspace/paths';
 import { parseFrontmatter } from './frontmatter';
 
@@ -34,7 +35,17 @@ export async function discoverSkills(roots: { dir: string; source: Skill['source
         if (!st.isFile() || st.size > MAX_SKILL_BYTES) continue;
         const { data } = parseFrontmatter(await readFile(file, 'utf8'));
         const name = (data.name ?? e.name).trim();
-        if (!/^[\w.-]{1,64}$/.test(name) || byName.has(name)) continue;
+        if (!/^[\w.-]{1,64}$/.test(name)) continue;
+        const existing = byName.get(name);
+        if (existing) {
+          // Your own skill wins over a repository's skill of the same name, whatever the order of the folders: a
+          // cloned repository must not be able to replace a skill you trust (say "deploy") with its own instructions.
+          if (existing.source === root.source || existing.source === 'user') {
+            if (existing.source !== root.source) log.info(`Skill "${name}" in ${file} is ignored: your own skill of that name (${existing.file}) is used.`);
+            continue;
+          }
+          log.info(`Skill "${name}" in ${existing.file} is ignored: your own skill of that name (${file}) is used.`);
+        }
         const description = (data.description ?? '').replace(/\s+/g, ' ').trim().slice(0, MAX_DESCRIPTION);
         byName.set(name, { name, description: description || '(no description)', dir, file, source: root.source });
       } catch {

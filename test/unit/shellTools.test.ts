@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { processTool, runCommandTool, startProcessTool } from '../../src/tools/shell/tools';
+import { processTool, runCommandTool, startProcessTool, waitForPattern } from '../../src/tools/shell/tools';
 import { commandEnv } from '../../src/tools/shell/spawn';
 import { availableShells, createToolEnv, type TestEnv } from '../helpers/toolContext';
 
@@ -171,5 +171,20 @@ describe('command environment', () => {
   it('stops cmd.exe from running programs found in the workspace folder before PATH', () => {
     expect(commandEnv({}, 'win32').NoDefaultCurrentDirectoryInExePath).toBe('1');
     expect(commandEnv({}, 'linux').NoDefaultCurrentDirectoryInExePath).toBeUndefined();
+  });
+});
+
+describe('wait_for patterns', () => {
+  it('accepts the simple patterns servers need', () => {
+    for (const p of ['ready', 'listening on|Local:', 'compiled (successfully|with warnings)', String.raw`port \d+`, String.raw`VITE v[\d.]+ +ready`]) {
+      expect(waitForPattern(p), p).toBeInstanceOf(RegExp);
+    }
+  });
+
+  it('refuses patterns that can backtrack catastrophically, back-references and lookarounds', () => {
+    for (const p of ['(a+)+$', String.raw`(\w*)*x`, '(a|aa)*b', '(x+x+)+y', '(.*a){3}', String.raw`(a)\1`, String.raw`(?<n>a)\k<n>`, 'ready(?=!)', '(?<!x)ok', 'a'.repeat(201)]) {
+      expect(typeof waitForPattern(p), p).toBe('string');
+    }
+    expect(waitForPattern('(')).toMatch(/not a valid regex/);
   });
 });

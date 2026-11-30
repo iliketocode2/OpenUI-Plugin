@@ -54,6 +54,21 @@ const CHROME_ARGS = [
   `--disable-features=${disabledFeatures().join(',')}`,
 ];
 
+/**
+ * The launch flags for one browser. The refusing proxy covers HTTP and WebSocket traffic, but not two side channels a
+ * page could use to reach the network:
+ * - WebRTC sends UDP (STUN, TURN, data channels) around any proxy. disable_non_proxied_udp leaves it only the proxy,
+ *   which refuses everything.
+ * - Looking up a host name already sends that name to the DNS server, so a page could leak data in names it asks
+ *   for. Every name resolves to nothing except the local ones and the dev hosts the user added; requests to other
+ *   names still go to the proxy (by name, without a lookup), so they are refused and reported as before.
+ */
+export function chromeArgs(extraHosts: string[]): string[] {
+  // The rules apply to IP addresses too, so loopback is excluded by address as well as by name.
+  const exclude = ['localhost', '*.localhost', '127.0.0.1', '[::1]', ...extraHosts.map((h) => h.trim()).filter((h) => /^[\w.*:[\]-]+$/.test(h))];
+  return [...CHROME_ARGS, '--webrtc-ip-handling-policy=disable_non_proxied_udp', `--host-resolver-rules=MAP * ~NOTFOUND, ${exclude.map((h) => `EXCLUDE ${h}`).join(', ')}`];
+}
+
 const MAX_LOG = 200;
 const NEW_PAGE_TIMEOUT_MS = 15_000;
 const CLOSE_TIMEOUT_MS = 10_000;
@@ -99,6 +114,12 @@ export class BrowserSession {
 
   isOpen(): boolean {
     return !!this.page && !this.page.isClosed();
+  }
+
+  /** The address of the open page, which may differ from the last one opened (redirects, links, the app's own
+   * navigation), or undefined without an open page. */
+  currentUrl(): string | undefined {
+    return this.isOpen() ? this.page!.url() : undefined;
   }
 
   async navigate(url: string, timeoutMs = 30_000): Promise<{ status: number | undefined; url: string; title: string }> {
@@ -269,7 +290,7 @@ export class BrowserSession {
         this.context = await pw.chromium.launchPersistentContext(path.join(this.opts.profileDir, `${channel}-${++this.launches}`), {
           channel,
           headless: true,
-          args: CHROME_ARGS,
+          args: chromeArgs(this.opts.extraHosts),
           ...(proxy ? { proxy } : {}),
           serviceWorkers: 'block',
           acceptDownloads: false,

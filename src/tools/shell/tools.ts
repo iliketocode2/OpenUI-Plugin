@@ -148,11 +148,9 @@ export const startProcessTool: Tool<StartArgs> = {
     if (typeof shell === 'string') return fail(shell);
     let pattern: RegExp | undefined;
     if (args.wait_for) {
-      try {
-        pattern = new RegExp(args.wait_for, 'i');
-      } catch (e) {
-        return fail(`wait_for is not a valid regex: ${(e as Error).message}`);
-      }
+      const checked = waitForPattern(args.wait_for);
+      if (typeof checked === 'string') return fail(checked);
+      pattern = checked;
     }
     const cwd = ctx.paths.resolve(args.cwd ?? '.');
     return {
@@ -181,6 +179,25 @@ export const startProcessTool: Tool<StartArgs> = {
     };
   },
 };
+
+/**
+ * JavaScript has no time limit for a regular expression, and wait_for is tested in the extension host against server
+ * output, so a pattern that backtracks catastrophically (such as (a+)+$) would freeze VS Code. wait_for needs
+ * little more than "ready|listening on", so patterns that can backtrack that way are refused.
+ */
+export function waitForPattern(source: string): RegExp | string {
+  if (source.length > 200) return 'wait_for is too long; use a short pattern such as "ready|listening".';
+  // A quantified group that contains a quantifier ((a+)+, (a|aa)*, (\w*)+), a back-reference, or a lookaround.
+  if (/\((?:[^()\\]|\\.)*[+*}](?:[^()\\]|\\.)*\)\s*[+*{]/.test(source) || /\((?:[^()\\]|\\.)*\|(?:[^()\\]|\\.)*\)\s*[+*{]/.test(source)) {
+    return 'wait_for repeats a group that can match in many ways, which can freeze the editor. Use a simple pattern such as "ready|listening on".';
+  }
+  if (/\\[1-9]|\\k<|\(\?<?[=!]/.test(source)) return 'wait_for may not use back-references or lookarounds. Use a simple pattern such as "ready|listening on".';
+  try {
+    return new RegExp(source, 'i');
+  } catch (e) {
+    return `wait_for is not a valid regex: ${(e as Error).message}`;
+  }
+}
 
 interface ProcessArgs {
   action: 'output' | 'stop' | 'list';

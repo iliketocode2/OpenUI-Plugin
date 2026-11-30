@@ -22,6 +22,16 @@ document.title = 'Fixture App ' + (matchMedia('(prefers-color-scheme: dark)').ma
 setTimeout(() => { throw new Error('boom from app'); }, 10);
 </script></body></html>`;
 
+/** Gathers WebRTC candidates for two seconds; a page could otherwise send UDP to any host, around the proxy. */
+const RTC_PAGE = `<!doctype html><html><head><title>RTC</title></head><body><p id="out">gathering</p><script>
+const found = [];
+const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.example.com:3478' }] });
+pc.createDataChannel('x');
+pc.onicecandidate = (e) => { if (e.candidate && e.candidate.candidate) found.push(e.candidate.candidate); };
+pc.createOffer().then((o) => pc.setLocalDescription(o));
+setTimeout(() => { document.getElementById('out').textContent = 'done ' + JSON.stringify(found); }, 2000);
+</script></body></html>`;
+
 // CI sets this to keep Playwright's own log of every call and of the browser process, uploaded when the step fails.
 // Playwright is loaded on the first launch, after this runs, and this file runs in a worker process of its own.
 if (process.env.OWUI_BROWSER_DEBUG_LOG) {
@@ -48,6 +58,7 @@ beforeAll(async () => {
     if (req.url === '/api/local') return void res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"ok":true}');
     if (req.url === '/leave') return void res.writeHead(302, { Location: 'https://evil.example.com/landing' }).end();
     if (req.url === '/missing') return void res.writeHead(404).end('nope');
+    if (req.url === '/rtc') return void res.writeHead(200, { 'Content-Type': 'text/html' }).end(RTC_PAGE);
     res.writeHead(200, { 'Content-Type': 'text/html' }).end(PAGE);
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
@@ -109,6 +120,15 @@ describe('browser tool egress (headless Chrome/Edge)', () => {
     const loopback = session.proxyAttempts.filter((a) => /^(https?:\/\/)?(localhost|127\.|\[::1\])/i.test(a));
     expect(loopback).toEqual([]);
   });
+
+  it('gives WebRTC no UDP path around the proxy', async () => {
+    await session.navigate(`${base}/rtc`);
+    await new Promise((r) => setTimeout(r, 2500));
+    const out = await session.text('#out');
+    expect(out).toMatch(/^done /);
+    const candidates = JSON.parse(out.slice(5)) as string[];
+    expect(candidates.filter((c) => / udp /i.test(c)), `UDP candidates: ${out}`).toEqual([]);
+  }, 60_000);
 
   it('explains when no dev server is running', async () => {
     const probe = http.createServer();

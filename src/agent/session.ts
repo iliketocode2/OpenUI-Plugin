@@ -127,6 +127,8 @@ export class AgentSession {
   private contextSections: string[] = [];
   private skills: Skill[] = [];
   private contextLoad: Promise<void> | undefined;
+  /** Local origins the user allowed the browser tool to use; asked again in a new or reloaded session. */
+  private readonly browserOrigins = new Set<string>();
   private frozen: FrozenPrompt | undefined;
   /** The server's token count for the last request divided by the character-based estimate for it. Every estimate
    * is scaled by it, so planning uses the model's real tokenizer instead of a fixed ratio. */
@@ -888,6 +890,7 @@ export class AgentSession {
       skills: this.skills,
       workspaceDirCreated: (dir) => ctx.onWorkspaceDirCreated(dir),
       browser: this.env.browser,
+      browserOrigins: this.browserOrigins,
       web: this.env.web,
       setTodos: (todos) => {
         this.todos = todos;

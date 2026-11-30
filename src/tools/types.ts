@@ -62,6 +62,8 @@ export interface ToolContext {
   skills: Skill[];
   workspaceDirCreated(dir: string): void;
   browser(): BrowserSession;
+  /** Local origins the user allowed the browser tool to use in this session. */
+  browserOrigins?: Set<string>;
   web: OwuiWeb;
 }
 
@@ -70,7 +72,9 @@ export type Access =
   | { kind: 'read'; paths: ResolvedPath[] }
   | { kind: 'write'; paths: ResolvedPath[] }
   | { kind: 'command'; command: string; cwd: ResolvedPath; background: boolean }
-  | { kind: 'web'; action: 'search' | 'fetch'; value: string };
+  | { kind: 'web'; action: 'search' | 'fetch'; value: string }
+  /** The browser tool is about to open or act on a local origin (scheme, host and port) the user hasn't allowed yet. */
+  | { kind: 'browser'; origin: string; action: 'open' | 'interact' };
 
 export interface FilePreview {
   absolute: string;

@@ -119,6 +119,12 @@ describe('OWUI Agent tools and agent loop (integration)', () => {
     const config = vscode.workspace.getConfiguration('owuiAgent');
     await config.update('browser.enabled', true, vscode.ConfigurationTarget.Global);
     api.controller.newSession();
+    // Opening a local origin for the first time asks; reading the page and taking a screenshot don't.
+    const asked: string[] = [];
+    autoApprove((item) => {
+      asked.push(item.approval?.question ?? '');
+      return 'allow';
+    });
     try {
       mock.enqueue(
         call('', { name: 'browser', arguments: { action: 'navigate', url } }),
@@ -139,6 +145,7 @@ describe('OWUI Agent tools and agent loop (integration)', () => {
       assert.match(nav, /Blocked requests to non-local hosts:\n- https:\/\/cdn\.example\.com\/x\.js/);
       assert.match(String((reqs[2]!.body as { messages: { content: unknown }[] }).messages.at(-1)!.content), /Hello from dev server/);
       assert.match(cards[2]!.image ?? '', /^data:image\/png;base64,/);
+      assert.deepEqual(asked, [`Let the browser tool open ${new URL(url).origin}?`]);
     } finally {
       await config.update('browser.enabled', undefined, vscode.ConfigurationTarget.Global);
       api.controller.newSession();

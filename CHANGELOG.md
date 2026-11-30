@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- The browser tool asks once for each local address and port (for example `http://localhost:5173`) before it opens a page there or clicks and types on one, in every permission mode. Local services such as database consoles or router pages often need no login, so opening one let the agent use it without asking.
+- The browser tool's pages can no longer reach the network around its refusing proxy: WebRTC can't send UDP, and host names other than local ones (and the dev hosts you added) aren't looked up, so a page can't leak data in DNS lookups either.
+- Allow-listed PowerShell commands ask again when they name a PowerShell drive outside the workspace, such as `env:`, `HKCU:` or `Cert:`, or a provider path such as `Registry::HKEY_CURRENT_USER\…`.
+- `start_process` refuses a `wait_for` pattern that could make the regular-expression engine hang (a repeated group that can match in many ways, back-references, lookarounds) and tests patterns against the latest output only.
+- If a repository has a skill with the same name as one of your own skills, yours is used and the repository's is noted in the output channel. Before, the repository's skill replaced yours.
+- **Add Selection to Chat** is now `Ctrl+Shift+Alt+K` on Windows and Linux (still `Cmd+Alt+K` on macOS). `Ctrl+Alt+K` is what AltGr+K sends on Windows, so on keyboard layouts that type a character with AltGr+K, the shortcut kept that character from being typed.
+
 - Long sessions no longer stutter as they grow. The chat view now receives only the messages and cards that changed, instead of the whole conversation (screenshots included) on every update, and unchanged messages are not redrawn. While the agent works, the session is saved every few seconds instead of after every pause in streaming.
 - Compaction no longer fails on every turn after one huge pasted message: a message too large for a summary request is shortened (its start and end are kept) in the summarizer's input.
 - The history list recovers sessions that another VS Code window with no folder open dropped from the shared index while saving at the same time, and drops entries whose session was deleted in another window.

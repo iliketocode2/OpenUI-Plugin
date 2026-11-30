@@ -40,9 +40,9 @@ describe('skills', () => {
     }
   }
 
-  it('discovers workspace skills before user skills and skips invalid ones', async () => {
+  it('discovers workspace and user skills, lets your own skill win a name clash, and skips invalid ones', async () => {
     await skill('ws', 'viz', 'name: dataviz\ndescription: Charts and palettes', { 'scripts/check.mjs': '', '.hidden/x': '' });
-    await skill('user', 'viz-copy', 'name: dataviz\ndescription: Shadowed by the workspace one');
+    await skill('user', 'viz-copy', 'name: dataviz\ndescription: Your own version');
     await skill('user', 'deploy', 'description: Uses the folder name when name is missing');
     await skill('user', 'bad', 'name: has spaces in name\ndescription: x');
     await mkdir(path.join(base, 'user', 'no-skill-file'), { recursive: true });
@@ -52,11 +52,22 @@ describe('skills', () => {
       { dir: path.join(base, 'missing'), source: 'user' },
     ]);
     expect(skills.map((s) => [s.name, s.source, s.description])).toEqual([
-      ['dataviz', 'workspace', 'Charts and palettes'],
+      ['dataviz', 'user', 'Your own version'],
       ['deploy', 'user', 'Uses the folder name when name is missing'],
     ]);
-    expect((await listSkillFiles(skills[0]!.dir)).map((f) => path.relative(skills[0]!.dir, f).split(path.sep).join('/'))).toEqual(['scripts/check.mjs']);
-    expect(describeSkills(skills)).toContain('- dataviz: Charts and palettes');
+    // The same result whichever folder is searched first.
+    const reversed = await discoverSkills([
+      { dir: path.join(base, 'user'), source: 'user' },
+      { dir: path.join(base, 'ws'), source: 'workspace' },
+    ]);
+    expect(reversed.find((s) => s.name === 'dataviz')?.source).toBe('user');
+    await skill('ws', 'only-here', 'name: lint-rules\ndescription: Project lint rules');
+    const withProjectOnly = await discoverSkills([{ dir: path.join(base, 'ws'), source: 'workspace' }]);
+    const viz = withProjectOnly.find((s) => s.name === 'dataviz')!;
+    expect(viz.source).toBe('workspace');
+    expect((await listSkillFiles(viz.dir)).map((f) => path.relative(viz.dir, f).split(path.sep).join('/'))).toEqual(['scripts/check.mjs']);
+    expect(describeSkills(withProjectOnly)).toContain('- dataviz: Charts and palettes');
+    expect(describeSkills(withProjectOnly)).toContain('- lint-rules: Project lint rules');
     expect(describeSkills([])).toBe('');
   });
 });
