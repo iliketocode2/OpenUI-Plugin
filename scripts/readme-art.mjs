@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Draws the README's logo and diagram, light and dark, in VS Code's Light/Dark Modern colours (the colours the
+// Draws the README's logo and diagram, light and dark, in VS Code's Light/Dark Modern colors (the colors the
 // chat view itself uses). Usage: node scripts/readme-art.mjs   (writes assets/*.svg)
 import fs from 'node:fs';
 import path from 'node:path';
@@ -34,7 +34,7 @@ function logo(x, y, size) {
 }
 
 /** The logo at the top of the README: the extension's icon and its name in white on the icon's navy plate.
- * One version for every theme: a light/dark pair follows the operating system's colour scheme, not GitHub's theme
+ * One version for every theme: a light/dark pair follows the operating system's color scheme, not GitHub's theme
  * setting, so a transparent logo could show dark text on GitHub's dark page. */
 function logoMark() {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="760" height="200" viewBox="0 0 760 200" role="img" aria-label="OWUI Agent">

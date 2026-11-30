@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Validates a categorical colour palette for contrast and colour-vision-deficiency safety. No dependencies.
+// Validates a categorical color palette for contrast and color-vision-deficiency safety. No dependencies.
 import { realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -16,7 +16,7 @@ const CVD = {
 
 export function parseHex(hex) {
   const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(hex.trim());
-  if (!m) throw new Error(`"${hex}" is not a hex colour like #1f77b4`);
+  if (!m) throw new Error(`"${hex}" is not a hex color like #1f77b4`);
   const h = m[1].length === 3 ? [...m[1]].map((c) => c + c).join('') : m[1];
   return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
 }
@@ -137,7 +137,7 @@ function main(argv) {
     } else colors.push(...a.split(/[\s,]+/).filter(Boolean));
   }
   if (colors.length < 2) {
-    process.stderr.write('Give at least two colours, e.g. node validate_palette.mjs "#2563eb" "#ea580c"\n');
+    process.stderr.write('Give at least two colors, e.g. node validate_palette.mjs "#2563eb" "#ea580c"\n');
     return 2;
   }
   let result;

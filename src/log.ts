@@ -26,7 +26,7 @@ export function describeError(e: unknown): string {
   return e instanceof Error ? `${e.name}: ${e.message}` : String(e);
 }
 
-/** A last line of defence in case an error message quotes a key or an Authorization header. */
+/** A last line of defense in case an error message quotes a key or an Authorization header. */
 export function redact(text: string): string {
   return text.replace(/(Bearer\s+)\S+/gi, '$1[redacted]').replace(/\bsk-[A-Za-z0-9_-]{8,}/g, 'sk-[redacted]');
 }

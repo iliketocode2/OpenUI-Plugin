@@ -100,7 +100,7 @@ describe('OWUI Agent tools and agent loop (integration)', () => {
     assert.equal(state.busy, false);
   });
 
-  it('honours a denial and keeps the workspace unchanged', async () => {
+  it('honors a denial and keeps the workspace unchanged', async () => {
     autoApprove(() => 'deny');
     const ws = vscode.workspace.workspaceFolders![0]!.uri.fsPath;
     mock.enqueue(call('', { name: 'write_file', arguments: { path: 'denied.txt', content: 'nope' } }));

@@ -5,3 +5,4 @@ out/
 *.vsix
 coverage/
 test/fixtures/live/*.tmp
+.serena/

@@ -6,9 +6,11 @@ An autonomous coding agent for VS Code whose only model backend is **your own Op
 
 Full installation and server setup: [docs/SETUP.md](https://github.com/iliketocode2/OpenUI-Plugin/blob/main/docs/SETUP.md). Source, releases and issues: [github.com/iliketocode2/OpenUI-Plugin](https://github.com/iliketocode2/OpenUI-Plugin). OWUI Agent is open source under the [MIT license](https://github.com/iliketocode2/OpenUI-Plugin/blob/main/LICENSE).
 
+![The OWUI Agent chat view in VS Code's sidebar. The agent has read src/server.ts, added a /health route and written a test, and now asks "Run this command?" for npm test, with Allow, Always allow, Deny and Deny with feedback buttons. A task list below shows two tasks done and one in progress.](https://raw.githubusercontent.com/iliketocode2/OpenUI-Plugin/main/assets/chat-light.png)
+
 ## Data sovereignty
 
-- **One destination.** The extension's network traffic goes only to the Open WebUI URL you configure. All requests pass through a single module that refuses any other origin and any redirect away from it. There is no telemetry, analytics, crash reporting, update check, CDN or font download.
+- **One destination.** The extension's network traffic goes only to the Open WebUI URL you configure. All requests pass through a single module that refuses any other origin and any redirect away from it. There is no telemetry, analytics, crash reporting, update check, CDN or font download. (VS Code itself checks the Marketplace for updates to installed extensions, as it does for every extension; you can turn that off with `extensions.autoCheckUpdates`.)
 - **Local storage.** History, checkpoints, file backups and memory stay on your machine (VS Code storage and your workspace). The API key is kept in the OS keychain via VS Code SecretStorage. Diagnostics (connection results, request timings, errors) go to the **OWUI Agent** output channel, without keys, prompts or file contents.
 - **Local browser only.** The browser tool opens `localhost` pages in your installed Chrome or Edge with a throwaway profile. Every HTTP and WebSocket request to another host is blocked, including the browser's own background traffic to Google or Microsoft. WebRTC (UDP) traffic from a page is not blocked yet.
 - **Web access is opt-in and goes through your server.** Web search and page fetches are off by default. When enabled they run on your Open WebUI server (ideally backed by a self-hosted SearXNG), and you approve or edit every query and URL first.
@@ -32,7 +34,7 @@ What the extension cannot guarantee:
 - **Command safety.** Commands always ask unless allow-listed. Commands that change Git history or configuration, publish, launch apps, start containers or services, or use `sudo` always ask, with a warning, however the program name is spelled. Commands with redirection, substitution, nested shells, environment prefixes or paths outside the workspace also always ask. The allowlist is read from your user settings only, so a repository cannot add to it.
 - **Checkpoints and rewind.** Before the agent first changes a file after each of your messages, the file's previous content is backed up in extension storage. Rewind code, conversation or both from any message: this undoes the agent's file edits (not changes made by shell commands), warns about files you changed after the agent did, and never deletes a file it could not back up. Any change can be opened in VS Code's diff view.
 - **Project memory.** `.owui/memory/MEMORY.md` plus topic files, loaded at the start of each session and kept up to date by the agent with your approval. A root `AGENTS.md` is loaded as project instructions.
-- **Skills.** Folders with a `SKILL.md`, in `.owui/skills/` or `~/.owui-agent/skills/`. The model sees their names and descriptions and loads one when it is relevant. Run **OWUI Agent: Install Example Skill** for a data-visualisation guide with a colour-palette validator.
+- **Skills.** Folders with a `SKILL.md`, in `.owui/skills/` or `~/.owui-agent/skills/`. The model sees their names and descriptions and loads one when it is relevant. Run **OWUI Agent: Install Example Skill (dataviz)** for a data-visualization guide with a color-palette validator.
 - **Run summary.** After each run that changed files or ran commands, a card lists the files the agent changed, each command with its exit code, warnings found in command output (failed commands, npm audit findings, deprecated packages) and whether anything ran after the last file change. The extension fills it in from what it recorded, so it stays accurate when a small model's own report is not. It is never sent to the model.
 - **Context management.** The context size (16k by default, or what you or Open WebUI set) is sent to Ollama as `num_ctx` with every request, so the model always runs with the size the extension plans for. Token usage is tracked per model. Prompts that would not fit are compacted automatically (old tool output first, then a model-written summary), or on demand with `/compact`. Truncation by the server is detected and reported.
 - **Fast on slow hardware.** The instructions and tool list stay byte-identical for the whole session (the task list, permission mode and memory updates go into the conversation instead), so Ollama can reuse its prompt cache instead of re-reading the conversation on every step.
@@ -47,10 +49,12 @@ What the extension cannot guarantee:
 
 ## Quick start
 
-1. Download the latest `.vsix` from [Releases](https://github.com/iliketocode2/OpenUI-Plugin/releases) and install it (Extensions view → `…` → **Install from VSIX…**).
-2. Set **OWUI Agent › Base URL** to your Open WebUI address.
+1. Install OWUI Agent from the Extensions view (search for `iliketocode2.owui-agent`), or download the `.vsix` from [Releases](https://github.com/iliketocode2/OpenUI-Plugin/releases) and use **Install from VSIX…** in the Extensions view's `…` menu.
+2. Set **OWUI Agent › Base URL** to your Open WebUI address, for example `http://localhost:8080`. There is no default; the chat view asks for it until it is set.
 3. Run **OWUI Agent: Set API Key**.
-4. Open the **OWUI Agent** view, pick a model, and describe what you want built.
+4. Open the **OWUI Agent** view (the chat bubble with `>UI` in the activity bar), pick a model, and describe what you want built.
+
+The agent runs commands and reads instructions from workspace files, so it only runs in folders you trust. It is turned off in Restricted Mode and in virtual workspaces.
 
 For models served by Ollama, turn on the model's **Usage** capability in Open WebUI. The extension asks Ollama for a 16k context unless you set another size (click the context meter). Both are explained in `docs/SETUP.md`.
 
@@ -75,9 +79,9 @@ For models served by Ollama, turn on the model's **Usage** capability in Open We
 
 ## Limitations
 
-- **Model quality.** Agent quality depends on the model. Small or heavily quantised models lose track of multi-step tasks.
+- **Model quality.** Agent quality depends on the model. Small or heavily quantized models lose track of multi-step tasks.
 - **Slow hardware.** On CPU-only machines each step can take minutes; turning off a reasoning model's **Thinking** in the header helps a lot.
-- **Command safety rules are a guardrail, not a sandbox.** The checks recognise common risky commands by their text. Review approvals carefully. Allow-listing a test or build runner (for example `npm test`) lets whatever the project defines as that script run without asking.
+- **Command safety rules are a guardrail, not a sandbox.** The checks recognize common risky commands by their text. Review approvals carefully. Allow-listing a test or build runner (for example `npm test`) lets whatever the project defines as that script run without asking.
 - **Rewind covers the agent's file edits only.** Files that commands create, change or delete (installs, generators, formatters, `rm`), files over 20 MB, and databases or services are not rewound. Use Git for anything you need to get back.
 - **Platforms.** Tested on Windows 11. macOS and Linux are supported by the code and the CI workflow but have not been tested on real machines yet.
 
@@ -93,7 +97,7 @@ npm run package         # owui-agent-<version>.vsix
 npm run notices         # regenerate THIRD_PARTY_NOTICES.md after changing dependencies
 ```
 
-Releases are published from version tags by CI; see [docs/RELEASING.md](docs/RELEASING.md).
+Releases are published from version tags by CI; see [docs/RELEASING.md](https://github.com/iliketocode2/OpenUI-Plugin/blob/main/docs/RELEASING.md).
 
 - **Unit and egress tests** (Vitest): tool layer, stream parser, compaction, permissions, history, the chat view's state and Markdown sanitizing, and the network-egress guards. The browser tool, its egress guard and the chat view page itself (hostile model output, approval focus, Esc) are tested separately in a real headless browser (`npm run test:browser`).
 - **Integration tests:** run inside VS Code against a mock Open WebUI that replays scripted tool-calling conversations. CI runs them on the oldest supported VS Code (1.96) and the current release; locally, set `VSCODE_TEST_VERSION=stable` to test the current one.
@@ -108,4 +112,4 @@ Releases are published from version tags by CI; see [docs/RELEASING.md](docs/REL
 
 ## License
 
-[MIT](LICENSE). The licenses of the bundled and shipped packages are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+[MIT](https://github.com/iliketocode2/OpenUI-Plugin/blob/main/LICENSE). The licenses of the bundled and shipped packages are in [THIRD_PARTY_NOTICES.md](https://github.com/iliketocode2/OpenUI-Plugin/blob/main/THIRD_PARTY_NOTICES.md).

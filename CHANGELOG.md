@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Ready for the VS Code Marketplace and Open VSX: the listing has the new icon, a Preview badge, keywords and a screenshot, and the install steps in the README, the extension's page and the setup guide start with the stores (the `.vsix` from GitHub Releases still works). Releases publish to both stores through trusted publishing once it is set up; see `docs/RELEASING.md`.
+- The extension's page says that VS Code itself checks the Marketplace for extension updates, and the setup guide has a troubleshooting section (missing server address, company certificate authorities, proxies).
+- Messages use American English ("canceled", "color").
 - `write_file` and `edit_file` refuse files that are not UTF-8 (for example Windows-1252 or UTF-16), instead of writing them back with every non-UTF-8 character replaced by `�`. `read_file` says so when it reads such a file.
 - `write_file` keeps a file's byte order mark (BOM). Before, overwriting a file that had one removed it.
 - A change too large to diff quickly (thousands of changed lines) is summarized by its line counts instead of freezing VS Code while the diff is computed. Creating or emptying a large file still shows its lines.
@@ -17,7 +20,7 @@
 
 ## 0.3.0 — 2026-11-28
 
-- A task list the agent leaves unfinished at the end of a run is collapsed, dimmed and labelled "not updated by the agent", so an abandoned list no longer looks like current progress (small models often create a list and never update it). It shows normally again while the agent runs, and is saved with the session.
+- A task list the agent leaves unfinished at the end of a run is collapsed, dimmed and labeled "not updated by the agent", so an abandoned list no longer looks like current progress (small models often create a list and never update it). It shows normally again while the agent runs, and is saved with the session.
 - A pause at the step limit shows as a notice with **Continue** rather than as a red error, and screen readers announce it as a pause, not an error.
 - `npm run smoke:agent` and `npm run bench:agent` use the extension's step limit (50, or `OWUI_MAX_ITERATIONS`) instead of the test harness's 20, which had cut off long benchmark runs.
 - Faster first replies on hybrid models such as Qwen 3.5 and 3.6, which can only resume from server checkpoints. The background warm-up pads its message so the server's checkpoint lands just before the end of the instructions; the first message then re-reads about 250 tokens instead of about 1,050 (measured on an integrated GPU: 1.2–1.5 s of prompt reading instead of 3.5 s; a first "hi" took 4 s end to end). Each new session is warmed up as well, because its first message needs the same checkpoint.
@@ -137,7 +140,7 @@ Security:
 
 - The command allowlist and the model, shell, checkpoint, skills, web and browser settings are now read from user settings only; values in a workspace's `.vscode/settings.json` are ignored. **Always allow** now saves to user settings. Entries you previously allowed in a workspace need to be added again.
 - Allow-listed commands no longer run without asking when they use redirection to a file, environment prefixes (other than `CI`, `NODE_ENV` and similar), PowerShell or cmd expansion, control or non-ASCII characters, code-loading flags such as `--script-shell`, or paths outside the workspace. `*` can no longer stand for the program name.
-- Git history and configuration commands, app launchers and nested shells (`cmd /c`, `bash -c`, `powershell -EncodedCommand`) are recognised however the program is spelled (`git.exe`, `"git"`, `/usr/bin/git`, `git --no-pager push`).
+- Git history and configuration commands, app launchers and nested shells (`cmd /c`, `bash -c`, `powershell -EncodedCommand`) are recognized however the program is spelled (`git.exe`, `"git"`, `/usr/bin/git`, `git --no-pager push`).
 - **Always allow** no longer offers shells, interpreters, package installs or bare `git`.
 - `edit_file` no longer quotes files outside the workspace or secrets files in its error messages, which reached the model before any approval.
 - `grep` skips secrets files (`.env`, keys, credentials) in directory-wide searches, even when its glob names them.
@@ -153,5 +156,5 @@ First release.
 - Autonomous agent loop with file, search, shell, background-process, image, task-list and question tools; native and text-based tool calling.
 - Permission modes (Plan, Ask before edits, Auto-accept edits, Review at end), command allowlist and always-ask rules.
 - Workspace checkpoints in a private Git repository with rewind; native diff view; per-file review.
-- Project memory, skills (with an example data-visualisation skill), automatic context compaction and local conversation history.
+- Project memory, skills (with an example data-visualization skill), automatic context compaction and local conversation history.
 - Optional web search and fetch through Open WebUI (SearXNG) and a localhost-only headless browser tool.

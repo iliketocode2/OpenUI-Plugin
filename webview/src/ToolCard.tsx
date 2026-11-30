@@ -12,7 +12,7 @@ const STATUS: Record<ToolItem['status'], { icon: string; label: string }> = {
   done: { icon: '✓', label: 'Done' },
   error: { icon: '✗', label: 'Failed' },
   denied: { icon: '⊘', label: 'Denied' },
-  cancelled: { icon: '■', label: 'Cancelled' },
+  cancelled: { icon: '■', label: 'Canceled' },
 };
 
 function defaultOpen(item: ToolItem): boolean {

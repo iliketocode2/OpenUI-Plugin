@@ -152,7 +152,7 @@ describe('OWUI Agent plan mode, diffs and rewind (integration)', () => {
     assert.equal(items('user').length, 0);
   });
 
-  it('cancelling the confirmation leaves files untouched', async () => {
+  it('canceling the confirmation leaves files untouched', async () => {
     await api.controller.setMode('auto');
     api.setConfirm(async () => false);
     mock.enqueue(call('', { name: 'write_file', arguments: { path: 'kept.txt', content: 'stays\n' } }), say('done'));

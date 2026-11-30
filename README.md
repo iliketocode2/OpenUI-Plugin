@@ -37,7 +37,13 @@ Open the **OWUI Agent** view, pick a model from your Open WebUI server, and desc
   <em>The chat view waiting for approval to run the tests. This is the real view, rendered from <code>webview/src</code> in VS Code's Light and Dark Modern colors, with a sample conversation.</em>
 </p>
 
-**Get started.** Needs VS Code 1.96 or newer and an Open WebUI server with an API key ([details](#prerequisites)). Listings on the VS Code Marketplace and Open VSX are on the way; until then, install the `.vsix` from the latest release:
+**Get started.** Needs VS Code 1.96 or newer and an Open WebUI server with an API key ([details](#prerequisites)). Install it from the VS Code Marketplace or Open VSX (search the Extensions view for `iliketocode2.owui-agent`), or from a terminal:
+
+```bash
+code --install-extension iliketocode2.owui-agent
+```
+
+Or install the `.vsix` from the latest GitHub release:
 
 ```bash
 gh release download --repo iliketocode2/OpenUI-Plugin --pattern "*.vsix"   # the latest release (or download it from the Releases page)

@@ -9,6 +9,15 @@
     "color": "#1f2a44",
     "theme": "dark"
   },
+  "preview": true,
+  "pricing": "Free",
+  "keywords": [
+    "open webui",
+    "ollama",
+    "self-hosted",
+    "local llm",
+    "coding agent"
+  ],
   "private": true,
   "license": "MIT",
   "repository": {

@@ -61,7 +61,7 @@ describe.each(availableShells())('run_command with %s', (shell) => {
   }, 30_000);
 });
 
-describe('run_command behaviour', () => {
+describe('run_command behavior', () => {
   it('runs node with arguments containing spaces and quotes', async () => {
     await writeFile(path.join(env.workspace, 'args.js'), 'console.log(JSON.stringify(process.argv.slice(2)))');
     const r = await env.run(runCommandTool, { command: `${node} args.js "a b" c`, description: 'Print args' });
@@ -98,7 +98,7 @@ describe('run_command behaviour', () => {
   it('stops when the user cancels', async () => {
     setTimeout(() => env.controller.abort(), 500);
     const r = await env.run(runCommandTool, { command: `${node} -e "setInterval(() => {}, 1000)"`, description: 'Hang' });
-    expect(r.content).toMatch(/cancelled by the user/);
+    expect(r.content).toMatch(/canceled by the user/);
   });
 
   it('truncates long output and saves the full log in the scratchpad', async () => {
@@ -111,8 +111,8 @@ describe('run_command behaviour', () => {
     expect((await readFile(log!, 'utf8')).split('\n').filter(Boolean)).toHaveLength(5000);
   });
 
-  it('streams output updates to the card and strips ANSI colours', async () => {
-    await env.run(runCommandTool, { command: `${node} -e "console.log('\\x1b[31mred\\x1b[0m')"`, description: 'Colour' });
+  it('streams output updates to the card and strips ANSI colors', async () => {
+    await env.run(runCommandTool, { command: `${node} -e "console.log('\\x1b[31mred\\x1b[0m')"`, description: 'Color' });
     expect(env.updates.some((u) => u.output === 'red')).toBe(true);
     expect(env.updates.at(-1)?.exitCode).toBe(0);
   });

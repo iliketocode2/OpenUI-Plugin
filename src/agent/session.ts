@@ -466,7 +466,7 @@ export class AgentSession {
         { budget, threshold: 0, target: force ? 0.3 : 0.5, keepRecent: 6, maxChunkChars: Math.max(4000, Math.floor((budget * CHARS_PER_TOKEN * 0.5) / this.correction)), force },
       );
     } catch (e) {
-      notice.text = signal.aborted ? 'Compaction cancelled.' : `Compaction failed: ${(e as Error).message}. The conversation was left unchanged.`;
+      notice.text = signal.aborted ? 'Compaction canceled.' : `Compaction failed: ${(e as Error).message}. The conversation was left unchanged.`;
       if (!signal.aborted) log.warn(`Compaction failed: ${describeError(e)}`);
       this.events.changed();
       return;
@@ -716,7 +716,7 @@ export class AgentSession {
     let proceed = true;
     for (const call of calls) {
       if (signal.aborted || !proceed) {
-        record(call, { content: signal.aborted ? 'Cancelled by the user.' : 'Not run because the user denied the previous action.', isError: true });
+        record(call, { content: signal.aborted ? 'Canceled by the user.' : 'Not run because the user denied the previous action.', isError: true });
         continue;
       }
       const { result, stop } = await this.executeOne(call, ctx, signal);
@@ -759,7 +759,7 @@ export class AgentSession {
     } catch (e) {
       // Anything outside the tool's own try blocks (saving an allowlist entry, applying the user's edit) still ends
       // the card and produces a result instead of escaping and leaving the call unanswered.
-      if (signal.aborted) return finish('cancelled', { content: 'Cancelled by the user.', isError: true });
+      if (signal.aborted) return finish('cancelled', { content: 'Canceled by the user.', isError: true });
       return finish('error', { content: `${call.name} failed: ${(e as Error).message}`, isError: true });
     }
   }
@@ -826,7 +826,7 @@ export class AgentSession {
       card.waitedMs = Date.now() - askedAt;
       this.approvals.delete(card.id);
       card.approval = undefined;
-      if (signal.aborted) return finish('cancelled', { content: 'Cancelled by the user.', isError: true });
+      if (signal.aborted) return finish('cancelled', { content: 'Canceled by the user.', isError: true });
       if (answer.decision === 'deny') {
         const feedback = answer.feedback?.trim();
         return finish(
@@ -851,7 +851,7 @@ export class AgentSession {
       return finish(result.isError ? 'error' : 'done', result);
     } catch (e) {
       card.durationMs = Date.now() - runStarted;
-      if (signal.aborted) return finish('cancelled', { content: 'Cancelled by the user.', isError: true });
+      if (signal.aborted) return finish('cancelled', { content: 'Canceled by the user.', isError: true });
       return finish('error', { content: `${tool.name} failed: ${(e as Error).message}`, isError: true });
     }
   }

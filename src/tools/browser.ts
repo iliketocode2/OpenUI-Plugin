@@ -99,7 +99,7 @@ export const browserTool: Tool<BrowserArgs> = {
           case 'set_color_scheme':
             if (!args.scheme) return fail('set_color_scheme needs scheme: light or dark.');
             await b.setColorScheme(args.scheme);
-            return ok(`Colour scheme set to ${args.scheme}.`);
+            return ok(`Color scheme set to ${args.scheme}.`);
           case 'close':
             await b.close();
             return ok('Browser closed and its temporary profile deleted.');

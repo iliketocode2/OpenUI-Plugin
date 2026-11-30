@@ -18,7 +18,7 @@ describe('renderSystemPrompt', () => {
     for (const v of Object.values(ctx)) expect(out).toContain(v);
   });
 
-  it('contains the behaviours the agent must follow', () => {
+  it('contains the behaviors the agent must follow', () => {
     const out = renderSystemPrompt(ctx);
     expect(out).toMatch(/Check that a tool or runtime exists/);
     expect(out).toMatch(/type-check, lint, tests, build/i);
