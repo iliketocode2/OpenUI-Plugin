@@ -82,6 +82,52 @@ describe('browser tools in the agent loop', () => {
     expect(String(body(3).messages.at(-1)!.content)).toMatch(/not available in plan mode/);
   }, 60_000);
 
+  it('never shows the agent another local app the user did not allow: not framed, not moved to, not redirected to', async () => {
+    // Another app on this machine (an admin panel, a database UI) that the user never allowed the browser tool to use.
+    const other = http.createServer((_q, r) => r.writeHead(200, { 'Content-Type': 'text/html' }).end('<title>Admin</title><p>OTHER-APP-SECRET</p><script>console.log("OTHER-APP-LOG")</script>'));
+    await new Promise<void>((r) => other.listen(0, '127.0.0.1', () => r()));
+    const otherUrl = `http://127.0.0.1:${(other.address() as AddressInfo).port}/`;
+    // The allowed app, with pages that try to reach it three ways.
+    const pages: Record<string, (r: http.ServerResponse) => void> = {
+      '/frame': (r) => r.writeHead(200, { 'Content-Type': 'text/html' }).end(`<title>Framed</title><p>allowed page</p><iframe src="${otherUrl}"></iframe>`),
+      '/moves': (r) => r.writeHead(200, { 'Content-Type': 'text/html' }).end(`<title>Moves</title><p>allowed page</p><button id="go" onclick="location.href = '${otherUrl}'">Go</button>`),
+      '/redirect': (r) => r.writeHead(302, { Location: otherUrl }).end(),
+    };
+    const allowedApp = http.createServer((q, r) => (pages[q.url ?? ''] ?? ((res: http.ServerResponse) => res.writeHead(404).end()))(r));
+    await new Promise<void>((r) => allowedApp.listen(0, '127.0.0.1', () => r()));
+    const base = `http://127.0.0.1:${(allowedApp.address() as AddressInfo).port}`;
+    try {
+      h = await createHarness({ baseUrl: mock.baseUrl, apiKey: KEY, browser: true, mode: 'auto' });
+      mock.enqueue(
+        call('browser', { action: 'navigate', url: `${base}/frame` }),
+        call('browser', { action: 'read_text', selector: 'iframe >> internal:control=enter-frame >> body' }),
+        call('browser', { action: 'navigate', url: `${base}/moves` }),
+        call('browser', { action: 'click', selector: '#go' }),
+        call('browser', { action: 'navigate', url: `${base}/redirect` }),
+        call('browser', { action: 'logs' }),
+        say('done'),
+      );
+      await h.session.send('look', h.ctx);
+      const results = [1, 2, 3, 4, 5, 6].map((i) => String(body(i).messages.at(-1)!.content));
+      for (const text of results) expect(text).not.toMatch(/OTHER-APP-SECRET|OTHER-APP-LOG|Title: Admin/);
+      // The framed app was not loaded, and the frame says why.
+      expect(results[0]).toMatch(/Pages not loaded because the user has not allowed their local address and port:\n- http:\/\/127\.0\.0\.1:\d+\//);
+      expect(results[1]).toMatch(/Not loaded by OWUI Agent/);
+      // A page that moves itself (here on a click) is not loaded either; the agent is told and the page is closed.
+      expect(results[3]).toMatch(/The page moved to http:\/\/127\.0\.0\.1:\d+, which the user has not allowed the browser tool to use, so it was closed and the result of click was discarded/);
+      // The redirect closed the page and said how to get there, and its logs were dropped with it.
+      expect(results[4]).toMatch(/redirected to http:\/\/127\.0\.0\.1:\d+\/\. The user has not allowed the browser tool to use http:\/\/127\.0\.0\.1:\d+, so the page was closed/);
+      // The user was only ever asked about the allowed app.
+      expect(h.approvalsSeen.every((a) => a.approval?.question.includes(base))).toBe(true);
+    } finally {
+      // The browser keeps connections open, and close() would wait for them until the browser exits after the test.
+      for (const s of [other, allowedApp]) {
+        s.closeAllConnections();
+        await new Promise<void>((r) => s.close(() => r()));
+      }
+    }
+  }, 120_000);
+
   it('is not offered when disabled', async () => {
     h = await createHarness({ baseUrl: mock.baseUrl, apiKey: KEY, browser: false });
     mock.enqueue(say('ok'));

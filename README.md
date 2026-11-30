@@ -91,7 +91,7 @@ code --install-extension owui-agent-*.vsix
 | **Auto-accept edits** | Applied immediately | Ask unless allow-listed |
 | **Auto-accept, review at end** | Applied immediately, then you keep or revert each file | Ask unless allow-listed |
 
-Use the auto-accept modes only on repositories you trust: instructions hidden in files, command output or web pages can steer a model. Changes to `.git/`, `.vscode/` and `.owui/` always ask.
+Use the auto-accept modes only on repositories you trust: instructions hidden in files, command output or web pages can steer a model. Changes to `.git/`, `.vscode/`, `.owui/` and `AGENTS.md` always ask.
 
 </details>
 

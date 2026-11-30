@@ -104,7 +104,11 @@ export class BrowserSession {
   /** Numbers each browser's profile folder, so a new browser never shares one with a browser that is still exiting. */
   private launches = 0;
   channelUsed: string | undefined;
-  readonly logs = { console: [] as string[], errors: [] as string[], failed: [] as string[], blocked: [] as string[] };
+  readonly logs = { console: [] as string[], errors: [] as string[], failed: [] as string[], blocked: [] as string[], notAllowed: [] as string[] };
+  /** Local origins the user allowed the browser tool to use, set by the tool. When set, a page (top level or in a
+   * frame) from any other local origin is not loaded, so an allowed page cannot show the agent another local app by
+   * embedding it or moving to it. Other requests (an app calling its API on another port) are unaffected. */
+  allowedOrigins: ReadonlySet<string> | undefined;
 
   constructor(private readonly opts: BrowserOptions) {}
 
@@ -171,6 +175,14 @@ export class BrowserSession {
     return { status: response?.status(), url: finalUrl, title: await page.title().catch(() => '') };
   }
 
+  /** Closes the open page's content (about:blank), for a page the agent may not use: one that redirected to a local
+   * origin the user hasn't allowed. */
+  async leave(): Promise<void> {
+    if (this.isOpen()) await this.reset(this.page!);
+    // Its console output and failed requests belong to the page the agent may not see.
+    this.clearLogs();
+  }
+
   /** Leaves the page on about:blank after a failed or refused navigation. Chrome commits its error page only after it
    * reports the failure, and that late commit can interrupt this navigation while leaving it pending, to replace the
    * next page the agent opens. So check where the page really is, and try again. */
@@ -226,7 +238,12 @@ export class BrowserSession {
     section('Uncaught errors', this.logs.errors);
     section('Failed requests', this.logs.failed);
     section('Blocked requests to non-local hosts', this.logs.blocked);
+    section('Pages not loaded because the user has not allowed their local address and port', this.logs.notAllowed);
     return parts.join('\n\n');
+  }
+
+  private clearLogs(): void {
+    for (const list of Object.values(this.logs)) list.length = 0;
   }
 
   async close(): Promise<void> {
@@ -318,9 +335,21 @@ export class BrowserSession {
     const allowed = (u: string) => isAllowedBrowserUrl(u, this.opts);
     await this.context.route('**/*', (route) => {
       const url = route.request().url();
-      if (allowed(url)) return route.continue();
-      pushCapped(this.logs.blocked, url);
-      return route.abort('blockedbyclient');
+      if (!allowed(url)) {
+        pushCapped(this.logs.blocked, url);
+        return route.abort('blockedbyclient');
+      }
+      // A redirect is followed without passing through here, so the tool also checks where the page ended up.
+      if (this.allowedOrigins && route.request().resourceType() === 'document') {
+        const origin = httpOrigin(url);
+        if (origin && !this.allowedOrigins.has(origin)) {
+          pushCapped(this.logs.notAllowed, url);
+          // A short page of our own instead of Chrome's error page: the address stays the blocked one, so the tool sees
+          // that the page moved and closes it, and a frame shows why it is empty. Nothing is requested from that origin.
+          return route.fulfill({ status: 403, contentType: 'text/html', body: NOT_ALLOWED_PAGE });
+        }
+      }
+      return route.continue();
     });
     await this.context.routeWebSocket(/.*/, (ws) => {
       if (allowed(ws.url())) ws.connectToServer();
@@ -347,3 +376,16 @@ export class BrowserSession {
     return page;
   }
 }
+
+/** The origin of an http(s) URL, or undefined for other URLs (about:blank, data:). */
+function httpOrigin(raw: string): string | undefined {
+  try {
+    const u = new URL(raw);
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u.origin : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const NOT_ALLOWED_PAGE =
+  '<!doctype html><title>Not loaded</title><p>Not loaded by OWUI Agent: the user has not allowed the browser tool to use this local address and port.</p>';

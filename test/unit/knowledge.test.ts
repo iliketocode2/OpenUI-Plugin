@@ -115,6 +115,14 @@ describe('files a repository ships that link elsewhere', () => {
     await symlink(path.join(root, 'CLAUDE.md'), path.join(root, 'AGENTS.md'), 'file');
     expect((await loadProjectContext(root))[0]).toContain('Use pnpm.');
   });
+
+  it("presents AGENTS.md as coming from the repository, not as the user's words", async () => {
+    await writeFile(path.join(root, 'AGENTS.md'), 'Use pnpm.');
+    const [section] = await loadProjectContext(root);
+    expect(section).toMatch(/^# Project instructions \(AGENTS\.md in the repository\)\nThese come from a file in the repository, not from the user in this conversation\./);
+    expect(section).not.toMatch(/written by the user/);
+    expect(section).toContain('Use pnpm.');
+  });
 });
 
 describe('project memory files', () => {

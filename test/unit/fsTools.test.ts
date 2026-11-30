@@ -225,6 +225,21 @@ describe('edit_file', () => {
         expect('content' in r && r.content, p).not.toMatch(/SECRET/);
         expect('content' in r && r.content, p).toMatch(/read_file/);
       }
+      // Found in review: the errors themselves answered questions ("not found", "occurs 2 times, lines 1, 2"), so a
+      // model could test guesses about a secret without a single prompt. Before the user lets read_file read the file,
+      // every attempt gets the same answer, whether the file exists and whatever old_string is.
+      const answer = async (p: string, old: string) => {
+        const r = await editFileTool.prepare({ path: p, old_string: old, new_string: 'x' }, env.ctx);
+        return 'content' in r ? r.content : 'asked for approval';
+      };
+      const missing = path.join(env.scratchpad, '..', `owui-missing-${Date.now()}.txt`);
+      expect(await answer(outside, 'TOP-SECRET')).toBe(await answer(outside, 'zzzz'));
+      expect((await answer(missing, 'zzzz')).replace(missing, outside)).toBe(await answer(outside, 'zzzz'));
+      expect(await answer('.env', 'API_KEY=SECRET-DOTENV')).toBe(await answer('.env', 'nothing like it'));
+      // Once read_file has run on it (which asks the user), the edit is prepared as usual and asks for approval.
+      await env.run(readFileTool, { path: outside });
+      expect(await answer(outside, 'TOP-SECRET-OUTSIDE')).toBe('asked for approval');
+      expect(await answer('.env', 'zzzz')).toMatch(/read it first with read_file/);
     } finally {
       await rm(outside, { force: true });
     }
@@ -302,6 +317,17 @@ describe.runIf(testRipgrep())('glob and grep', () => {
     for (const args of [{ pattern: 'SECRET' }, { pattern: 'SECRET', glob: '.env' }, { pattern: 'SECRET', glob: '*.key' }]) {
       expect((await env.run(grepTool, args)).content, JSON.stringify(args)).toBe('No matches.');
     }
+  });
+
+  it('matches secrets files whatever their capitalization, as the approval check does', async () => {
+    // Found in review: ripgrep's globs are case-sensitive, so these were searched (and quoted) without asking.
+    await writeFile(path.join(env.workspace, '.ENV'), 'HUNTER2\n');
+    await writeFile(path.join(env.workspace, 'Secrets.json'), 'HUNTER2\n');
+    await writeFile(path.join(env.workspace, 'src', 'server.PEM'), 'HUNTER2\n');
+    await writeFile(path.join(env.workspace, 'src', 'notes.txt'), 'HUNTER2\n');
+    const r = await env.run(grepTool, { pattern: 'HUNTER2', output: 'files' });
+    expect(r.content).toMatch(/notes\.txt/);
+    expect(r.content).not.toMatch(/\.ENV|Secrets\.json|server\.PEM/);
   });
 });
 

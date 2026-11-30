@@ -7,16 +7,22 @@ import { createToolEnv, type TestEnv } from '../helpers/toolContext';
 
 let env: TestEnv;
 let pageUrl: string | undefined;
+/** Where the fake server redirects an address to. */
+let redirects: Record<string, string>;
 
 beforeEach(async () => {
   env = await createToolEnv();
   pageUrl = undefined;
+  redirects = {};
   // A stand-in for the real browser: these tests are about when the user is asked, not about Chrome.
   const fake = {
     currentUrl: () => pageUrl,
     navigate: async (url: string) => {
-      pageUrl = url;
-      return { status: 200, url, title: 'App' };
+      pageUrl = redirects[url] ?? url;
+      return { status: 200, url: pageUrl, title: 'App' };
+    },
+    leave: async () => {
+      pageUrl = 'about:blank';
     },
     click: async () => undefined,
     drainLogs: () => '',
@@ -49,8 +55,26 @@ describe('browser tool approval per local origin', () => {
     expect((await access({ action: 'click', selector: '#ok' })).access).toEqual({ kind: 'none' });
     pageUrl = 'http://127.0.0.1:9000/danger';
     expect((await access({ action: 'click', selector: '#delete' })).access).toEqual({ kind: 'browser', origin: 'http://127.0.0.1:9000', action: 'interact' });
-    // Reading and screenshots don't change anything, so they don't ask.
+    // Reading it would show the model another app the user never allowed, so reading asks too.
+    for (const action of ['read_text', 'screenshot', 'logs'] as const) {
+      expect((await access({ action })).access, action).toEqual({ kind: 'browser', origin: 'http://127.0.0.1:9000', action: 'read' });
+    }
+    // On an allowed origin, reading needs no question.
+    pageUrl = 'http://127.0.0.1:3000/next';
     expect((await access({ action: 'read_text' })).access).toEqual({ kind: 'none' });
+  });
+
+  it('closes a page that redirected to a local origin not allowed yet, before the agent sees it', async () => {
+    redirects['http://localhost:3000/login'] = 'http://localhost:8080/admin';
+    const r = await (await access({ action: 'navigate', url: 'http://localhost:3000/login' })).prepared.execute();
+    expect(r.isError).toBe(true);
+    expect(r.content).toMatch(/redirected to http:\/\/localhost:8080\/admin\. The user has not allowed the browser tool to use http:\/\/localhost:8080, so the page was closed/);
+    expect(pageUrl).toBe('about:blank');
+    // Asking for it directly asks the user; once allowed, the same redirect is followed.
+    expect((await access({ action: 'navigate', url: 'http://localhost:8080/admin' })).access).toMatchObject({ kind: 'browser', origin: 'http://localhost:8080', action: 'open' });
+    env.ctx.browserOrigins!.add('http://localhost:8080');
+    expect((await (await access({ action: 'navigate', url: 'http://localhost:3000/login' })).prepared.execute()).isError).toBeFalsy();
+    expect(pageUrl).toBe('http://localhost:8080/admin');
   });
 
   it('is asked in every permission mode, with a warning', () => {

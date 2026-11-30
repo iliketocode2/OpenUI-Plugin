@@ -1,5 +1,6 @@
 import type { AgentMode, ApprovalRequest } from '../shared/protocol';
 import type { Access } from '../tools/types';
+import type { ResolvedPath } from '../workspace/paths';
 import { assessCommand, isAllowlisted, suggestAllowEntry } from './commandPolicy';
 
 export type PolicyDecision = { kind: 'allow' } | { kind: 'ask'; request: ApprovalRequest };
@@ -11,7 +12,13 @@ export interface PolicyInput {
   autoApproveSearches?: boolean;
 }
 
-function controlWarning(display: string): string {
+function controlWarning(p: ResolvedPath): string {
+  if (p.instructions) {
+    return /(^|[\\/])AGENTS\.md$/i.test(p.display)
+      ? 'This is AGENTS.md. Later sessions load it as project instructions, so a change here can steer the agent long after this conversation.'
+      : "This is the file the workspace's AGENTS.md links to. Later sessions load it as project instructions, so a change here can steer the agent long after this conversation.";
+  }
+  const display = p.display;
   if (/(^|[\\/])\.owui([\\/]|$)/i.test(display)) {
     return 'This is OWUI Agent project memory or skills. Later sessions load it as instructions, so a change here can steer the agent long after this conversation.';
   }
@@ -40,7 +47,12 @@ export function decide({ mode, access, allowlist, autoApproveSearches }: PolicyI
         kind: 'ask',
         request: {
           kind: 'browser',
-          question: access.action === 'open' ? `Let the browser tool open ${access.origin}?` : `Let the browser tool click and type on ${access.origin}?`,
+          question:
+            access.action === 'open'
+              ? `Let the browser tool open ${access.origin}?`
+              : access.action === 'read'
+                ? `The open page is now on ${access.origin}, which you haven't allowed. Let the browser tool read it?`
+                : `Let the browser tool click and type on ${access.origin}?`,
           warnings: [`For the rest of this session the agent can open, click and type on any page of ${access.origin} without asking again. Allow it only for the app you are developing.`],
         },
       };
@@ -75,7 +87,7 @@ export function decide({ mode, access, allowlist, autoApproveSearches }: PolicyI
       if (control) {
         return {
           kind: 'ask',
-          request: { kind: 'edit', question: `Apply this change to ${control.display}?`, warnings: [controlWarning(control.display)] },
+          request: { kind: 'edit', question: `Apply this change to ${control.display}?`, warnings: [controlWarning(control)] },
         };
       }
       if (scratchOnly || mode === 'auto' || mode === 'review') return { kind: 'allow' };

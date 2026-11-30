@@ -129,6 +129,8 @@ export class AgentSession {
   private contextLoad: Promise<void> | undefined;
   /** Local origins the user allowed the browser tool to use; asked again in a new or reloaded session. */
   private readonly browserOrigins = new Set<string>();
+  /** See ToolContext.approvedReads. */
+  private readonly approvedReads = new Set<string>();
   private frozen: FrozenPrompt | undefined;
   private disposing: Promise<void> | undefined;
   /** Per model: the server's token count for the last request divided by the character-based estimate for it. Every
@@ -984,6 +986,7 @@ export class AgentSession {
       workspaceDirCreated: (dir) => ctx.onWorkspaceDirCreated(dir),
       browser: this.env.browser,
       browserOrigins: this.browserOrigins,
+      approvedReads: this.approvedReads,
       web: this.env.web,
       setTodos: (todos) => {
         this.todos = todos;

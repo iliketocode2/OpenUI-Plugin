@@ -1,4 +1,4 @@
-import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
+import { lstatSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import * as path from 'node:path';
 
 export type PathZone = 'workspace' | 'scratchpad' | 'outside';
@@ -12,6 +12,9 @@ export interface ResolvedPath {
   /** Git, VS Code or OWUI Agent configuration: writing it can make Git or the editor run programs, change the agent's
    * permissions, or plant memory and skills that later sessions load as instructions. */
   control?: boolean;
+  /** AGENTS.md, or the file the workspace's AGENTS.md really is (through a link or a hard link, e.g. CLAUDE.md): later
+   * sessions load it as project instructions. Always also `control`. */
+  instructions?: boolean;
 }
 
 const SENSITIVE = [
@@ -23,7 +26,11 @@ const SENSITIVE = [
   /(^|[\\/])(credentials|secrets?)(\.[a-z]+)?$/i,
 ];
 
+/** Files that configure Git, VS Code or the agent itself, so every change asks. AGENTS.md is loaded into every later
+ * session's instructions, so text injected through a file or web page could otherwise persuade the agent to plant
+ * instructions for its future sessions. */
 const CONTROL = /(^|[\\/])\.(git|vscode|owui)([\\/]|$)/i;
+const INSTRUCTIONS = /(^|[\\/])AGENTS\.md$/i;
 
 /** Globs (ripgrep syntax) that keep directory-wide searches away from the files SENSITIVE matches. */
 export const SENSITIVE_GLOBS = ['.env', '.env.*', '*.{pem,key,p12,pfx,keystore,jks,kdbx}', 'id_{rsa,dsa,ecdsa,ed25519}', 'id_{rsa,dsa,ecdsa,ed25519}.pub', '.{npmrc,pypirc,netrc,git-credentials}', '.{ssh,aws,gnupg,docker,kube}', '{credentials,secret,secrets}', '{credentials,secret,secrets}.*'];
@@ -73,7 +80,12 @@ export class PathGuard {
   classify(absolute: string): ResolvedPath {
     const real = realOrNearest(absolute);
     // Check the link target too, so a link named notes.txt that points at .env still counts as sensitive.
-    const flags = { sensitive: isSensitivePath(absolute) || isSensitivePath(real), control: CONTROL.test(absolute) || CONTROL.test(real) };
+    const instructions = INSTRUCTIONS.test(absolute) || INSTRUCTIONS.test(real) || this.isLoadedInstructions(real);
+    const flags = {
+      sensitive: isSensitivePath(absolute) || isSensitivePath(real),
+      control: CONTROL.test(absolute) || CONTROL.test(real) || instructions,
+      ...(instructions ? { instructions } : {}),
+    };
     for (const root of this.roots()) {
       const r = realOrNearest(root);
       if (this.within(real, r)) return { absolute, zone: 'workspace', root, display: this.relativeName(absolute, real, root, r), ...flags };
@@ -83,6 +95,23 @@ export class PathGuard {
       return { absolute, zone: 'scratchpad', root: this.scratchpad, display: `<scratchpad>/${this.relativeName(absolute, real, this.scratchpad, sp)}`, ...flags };
     }
     return { absolute, zone: 'outside', display: absolute, ...flags };
+  }
+
+  /** Whether `real` is the file a workspace root's AGENTS.md really is: AGENTS.md may be a link to CLAUDE.md, or a
+   * hard link to it, and changing CLAUDE.md then changes the instructions later sessions load just the same. */
+  private isLoadedInstructions(real: string): boolean {
+    for (const root of this.roots()) {
+      const agents = realOrNearest(path.join(root, 'AGENTS.md'));
+      if (this.within(real, agents) && this.within(agents, real)) return true;
+      try {
+        const a = statSync(agents);
+        const b = statSync(real);
+        if (a.isFile() && a.ino !== 0 && a.ino === b.ino && a.dev === b.dev) return true;
+      } catch {
+        // One of them does not exist: not the same file.
+      }
+    }
+    return false;
   }
 
   /** The name of a file under `root` relative to it. `absolute` may be spelled through the root as VS Code reports

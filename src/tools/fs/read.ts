@@ -1,5 +1,6 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { fail, ok, type Tool, type ToolContext, type ToolResult } from '../types';
+import { realPath } from '../../workspace/paths';
 import { decodeUtf8 } from './diffing';
 
 const DEFAULT_LIMIT = 2000;
@@ -33,6 +34,8 @@ export const readFileTool: Tool<ReadArgs> = {
       access: { kind: 'read', paths: [target] },
       card: { title: `Read ${target.display}` },
       async execute() {
+        // Reading such a file needs the user's approval; once given, edit_file may look into it too.
+        if (target.zone === 'outside' || target.sensitive) ctx.approvedReads?.add(realPath(target.absolute));
         let st;
         try {
           st = await stat(target.absolute);
