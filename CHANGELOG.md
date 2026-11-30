@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `write_file` and `edit_file` refuse files that are not UTF-8 (for example Windows-1252 or UTF-16), instead of writing them back with every non-UTF-8 character replaced by `�`. `read_file` says so when it reads such a file.
+- `write_file` keeps a file's byte order mark (BOM). Before, overwriting a file that had one removed it.
+- A change too large to diff quickly (thousands of changed lines) is summarized by its line counts instead of freezing VS Code while the diff is computed. Creating or emptying a large file still shows its lines.
 - **`owuiAgent.baseUrl` no longer defaults to `http://localhost:3000`.** That is also where most web dev servers run, so the API key could be sent to one of them. If you relied on the old default, set the URL in Settings. Until it is set, the chat view asks for it.
 - On Windows, network and device paths (`\\host\share`, `//host/share`, `\\?\UNC\…`) are refused before they are touched. Windows would otherwise contact that host, before any approval, and the host name could carry data out. Long paths to local drives (`\\?\C:\…`) still work.
 - On Windows, path names that end in a dot or a space are refused. Windows strips them, so `.vscode./tasks.json` could get past the approval that `.vscode` needs.
