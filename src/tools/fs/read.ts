@@ -1,5 +1,6 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { fail, ok, type Tool, type ToolContext, type ToolResult } from '../types';
+import { decodeUtf8 } from './diffing';
 
 const DEFAULT_LIMIT = 2000;
 const MAX_LINE = 2000;
@@ -43,7 +44,10 @@ export const readFileTool: Tool<ReadArgs> = {
         if (st.size > 20 * 1024 * 1024) return fail(`${target.display} is ${(st.size / 1024 / 1024).toFixed(1)} MB; too large to read. Use grep to search it.`);
         const buf = await readFile(target.absolute);
         if (buf.subarray(0, 8000).includes(0)) return fail(`${target.display} looks like a binary file.`);
-        const text = buf.toString('utf8').replace(/^﻿/, '');
+        const decoded = decodeUtf8(buf);
+        const text = (decoded ?? buf.toString('utf8')).replace(/^﻿/, '');
+        // Tell the model now, rather than at its first edit, that this file can't be changed.
+        const notUtf8 = decoded === undefined ? `[${target.display} is not UTF-8 text; characters shown as � differ in the file, and write_file and edit_file refuse to change it.]\n` : '';
         const lines = text.split(/\r?\n/);
         if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
         const start = Math.max(1, args.offset ?? 1);
@@ -70,7 +74,7 @@ export const readFileTool: Tool<ReadArgs> = {
         const range = start === 1 && end === lines.length ? `${lines.length} lines` : `lines ${start}–${end} of ${lines.length}`;
         ctx.update({ title: `Read ${target.display} — ${range}` });
         const more = end < lines.length ? `\n[${lines.length - end} more lines; continue with offset=${end + 1}]` : '';
-        return ok(`${body}${more}`);
+        return ok(`${notUtf8}${body}${more}`);
       },
     };
   },

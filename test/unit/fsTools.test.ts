@@ -1,6 +1,7 @@
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { changeSummary, computeDiff } from '../../src/tools/fs/diffing';
 import { readFileTool } from '../../src/tools/fs/read';
 import { globTool, grepTool } from '../../src/tools/fs/search';
 import { editFileTool, writeFileTool } from '../../src/tools/fs/write';
@@ -100,6 +101,72 @@ describe('write_file', () => {
     const r2 = await created.execute();
     expect(r2.isError).toBe(true);
     expect(await readFile(path.join(env.workspace, 'w3.txt'), 'utf8')).toBe('made by the user\n');
+  });
+});
+
+describe('files that are not UTF-8, and byte order marks', () => {
+  // "café" in Windows-1252: 0xE9 is not valid UTF-8, so decoding it as UTF-8 and writing it back would turn it into U+FFFD.
+  const latin1 = Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]);
+
+  it('refuses to write or edit a file that is not UTF-8, and leaves it unchanged', async () => {
+    const file = path.join(env.workspace, 'legacy.txt');
+    await writeFile(file, latin1);
+    const edit = await env.run(editFileTool, { path: 'legacy.txt', old_string: 'caf', new_string: 'CAF' });
+    expect(edit.isError).toBe(true);
+    expect(edit.content).toMatch(/legacy\.txt is not UTF-8 text/);
+    const write = await env.run(writeFileTool, { path: 'legacy.txt', content: 'new\n' });
+    expect(write.isError).toBe(true);
+    expect(await readFile(file)).toEqual(latin1);
+  });
+
+  it('read_file says when a file is not UTF-8', async () => {
+    await writeFile(path.join(env.workspace, 'legacy.txt'), latin1);
+    expect((await env.run(readFileTool, { path: 'legacy.txt' })).content).toMatch(/^\[legacy\.txt is not UTF-8 text;.*\]\n1\tcaf�$/);
+    await writeFile(path.join(env.workspace, 'ok.txt'), 'café\n');
+    expect((await env.run(readFileTool, { path: 'ok.txt' })).content).toBe('1\tcafé');
+  });
+
+  it('keeps a byte order mark when writing or editing', async () => {
+    const file = path.join(env.workspace, 'bom.cs');
+    await writeFile(file, '﻿class A {}\r\n');
+    await env.run(editFileTool, { path: 'bom.cs', old_string: 'class A', new_string: 'class B' });
+    expect(await readFile(file, 'utf8')).toBe('﻿class B {}\r\n');
+    const r = await env.run(writeFileTool, { path: 'bom.cs', content: 'class C {}\n' });
+    expect(r.card?.title).toBe('Write bom.cs — Added 1 line, removed 1 line');
+    expect(await readFile(file, 'utf8')).toBe('﻿class C {}\r\n');
+  });
+});
+
+describe('diffs of large changes', () => {
+  it('summarizes a rewrite of a large file by line counts instead of blocking', () => {
+    const before = Array.from({ length: 30000 }, (_, i) => `old line ${i}`).join('\n');
+    const after = Array.from({ length: 30000 }, (_, i) => `new line ${i}`).join('\n');
+    const started = Date.now();
+    const d = computeDiff(before, after);
+    expect(Date.now() - started).toBeLessThan(5000);
+    expect(d.rewrite).toEqual({ before: 30000, after: 30000 });
+    expect(changeSummary(d)).toBe('Rewrote 30000 lines as 30000 lines');
+    expect(d.unified).toMatch(/Too large to show as a diff/);
+  });
+
+  it('still diffs small edits in large files, and creating or emptying a file line by line', () => {
+    const lines = Array.from({ length: 30000 }, (_, i) => `line ${i}`);
+    const edited = [...lines];
+    edited[15000] = 'changed';
+    const d = computeDiff(lines.join('\n'), edited.join('\n'));
+    expect(d.rewrite).toBeUndefined();
+    expect([d.added, d.removed]).toEqual([1, 1]);
+
+    const created = computeDiff('', lines.join('\n'));
+    expect([created.added, created.removed, created.rewrite]).toEqual([30000, 0, undefined]);
+    expect(created.unified.split('\n')[0]).toBe('@@ -1,0 +1,30000 @@');
+    expect(created.unified.split('\n').at(-1)).toBe('… 29601 more diff lines');
+    // The shortcut gives the same output as the diff library for small files.
+    for (const [a, b] of [['', 'x\ny\n'], ['', 'x\ny'], ['x\ny\n', ''], ['x', '']] as const) {
+      const fast = computeDiff(a, b);
+      const slow = computeDiff(`same\n${a}`, `same\n${b}`);
+      expect(fast.unified.split('\n').slice(1), JSON.stringify([a, b])).toEqual(slow.unified.split('\n').slice(1).filter((l) => l !== ' same'));
+    }
   });
 });
 

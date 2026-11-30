@@ -1,18 +1,28 @@
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { fail, ok, type Tool } from '../types';
-import { changeSummary, computeDiff, countLines, plural } from './diffing';
+import { changeSummary, computeDiff, countLines, decodeUtf8, plural } from './diffing';
 
-async function readExisting(file: string): Promise<string | undefined> {
+/** The file's text, or undefined when it does not exist. Throws for folders and for files that are not UTF-8,
+ * because decoding them as UTF-8 and writing them back would silently replace every non-UTF-8 character. */
+async function readExisting(file: string, display: string): Promise<string | undefined> {
+  let buf;
   try {
     const st = await stat(file);
-    if (!st.isFile()) throw new Error(`${file} is not a file`);
-    return (await readFile(file)).toString('utf8');
+    if (!st.isFile()) throw new Error(`${display} is not a file`);
+    buf = await readFile(file);
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw e;
   }
+  const text = decodeUtf8(buf);
+  if (text === undefined) {
+    throw new Error(`${display} is not UTF-8 text (it may be binary, or use an encoding such as Windows-1252 or UTF-16), so it can't be changed safely: writing it back would corrupt every character that isn't UTF-8. Ask the user to convert it to UTF-8 or to make this change themselves.`);
+  }
+  return text;
 }
+
+const BOM = '﻿';
 
 function usesCrlf(text: string): boolean {
   return /\r\n/.test(text) && !/(^|[^\r])\n/.test(text);
@@ -43,9 +53,11 @@ export const writeFileTool: Tool<WriteArgs> = {
   title: (a) => `Write ${a.path}`,
   async prepare(args, ctx) {
     const target = ctx.paths.resolve(args.path);
-    const before = await readExisting(target.absolute).catch((e: Error) => e);
+    const before = await readExisting(target.absolute, target.display).catch((e: Error) => e);
     if (before instanceof Error) return fail(before.message);
-    const content = before !== undefined && usesCrlf(before) && !args.content.includes('\r\n') ? toCrlf(args.content) : args.content;
+    let content = before !== undefined && usesCrlf(before) && !args.content.includes('\r\n') ? toCrlf(args.content) : args.content;
+    // read_file hides a byte order mark, so the model never sends one; keep the file's.
+    if (before?.startsWith(BOM) && !content.startsWith(BOM)) content = BOM + content;
     const lines = countLines(content);
     const diff = before === undefined ? computeDiff('', content) : computeDiff(before, content);
     const title = before === undefined ? `Write ${target.display} — ${plural(lines, 'line')}` : `Write ${target.display} — ${changeSummary(diff)}`;
@@ -55,7 +67,7 @@ export const writeFileTool: Tool<WriteArgs> = {
       preview: { absolute: target.absolute, display: target.display, before: before ?? '', after: content },
       async execute() {
         // The file can change while the approval is open; overwriting it would silently discard that work.
-        const current = await readExisting(target.absolute);
+        const current = await readExisting(target.absolute, target.display);
         if (current !== before) {
           return fail(
             before === undefined
@@ -140,7 +152,7 @@ export const editFileTool: Tool<EditArgs> = {
   title: (a) => `Edit ${a.path}`,
   async prepare(args, ctx) {
     const target = ctx.paths.resolve(args.path);
-    const before = await readExisting(target.absolute).catch((e: Error) => e);
+    const before = await readExisting(target.absolute, target.display).catch((e: Error) => e);
     if (before instanceof Error) return fail(before.message);
     if (before === undefined) return fail(`File not found: ${target.display}. Use write_file to create a new file.`);
     if (!args.old_string) return fail('old_string is empty. To create or replace a whole file, use write_file.');
@@ -174,7 +186,7 @@ export const editFileTool: Tool<EditArgs> = {
       card: { title: `Edit ${target.display} — ${summary}`, diff: diff.unified, summary },
       preview: { absolute: target.absolute, display: target.display, before, after },
       async execute() {
-        const current = await readFile(target.absolute, 'utf8');
+        const current = await readExisting(target.absolute, target.display).catch(() => undefined);
         if (current !== before) return fail(`${target.display} changed on disk since the edit was prepared. Read it again and retry.`);
         await ctx.beforeWrite(target.absolute);
         await writeFile(target.absolute, after, 'utf8');
