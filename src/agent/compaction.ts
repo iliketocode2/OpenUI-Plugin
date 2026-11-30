@@ -64,13 +64,15 @@ export function cutPoints(wire: WireMessage[]): number[] {
   return points;
 }
 
-export function renderTranscript(messages: WireMessage[]): string {
+/** `maxTextChars` caps each user or assistant message, keeping its start and end: one huge pasted message must not
+ * make a summary request larger than the model's context, or compaction fails on every later turn. */
+export function renderTranscript(messages: WireMessage[], maxTextChars = Infinity): string {
   return messages
     .map((m) => {
       if (m.role === 'tool') return `TOOL RESULT (${m.tool_call_id ?? ''}):\n${clip(textOf(m.content))}`;
       const head = m.role === 'user' ? (textOf(m.content).startsWith(SUMMARY_PREFIX) ? 'PREVIOUS SUMMARY' : 'USER') : m.role.toUpperCase();
       const calls = m.tool_calls?.length ? `\nTOOL CALLS: ${m.tool_calls.map((c) => `${c.function.name}(${clip(c.function.arguments, 400)})`).join('; ')}` : '';
-      return `${head}:\n${textOf(m.content)}${calls}`;
+      return `${head}:\n${clipMiddle(textOf(m.content), maxTextChars)}${calls}`;
     })
     .join('\n\n');
 }
@@ -79,12 +81,26 @@ function clip(text: string, max = RESULT_CHARS_IN_SUMMARY_INPUT): string {
   return text.length > max ? `${text.slice(0, max)}… [${text.length - max} more characters]` : text;
 }
 
+function clipMiddle(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const head = Math.floor(max * 0.6);
+  const tail = max - head;
+  return `${text.slice(0, head)}\n… [${text.length - head - tail} characters of this message left out of the summary input] …\n${text.slice(text.length - tail)}`;
+}
+
+/** The most text one message may bring into a summary request. Chunks are half the context, so a longer message
+ * still goes whole into a request of its own, as before; only one too large for any request (past about three
+ * quarters of the context) is shortened. */
+function messageCharsFor(maxChunkChars: number): number {
+  return Math.floor(maxChunkChars * 1.5);
+}
+
 function chunkMessages(messages: WireMessage[], maxChars: number): WireMessage[][] {
   const chunks: WireMessage[][] = [];
   let cur: WireMessage[] = [];
   let size = 0;
   for (const m of messages) {
-    const len = renderTranscript([m]).length;
+    const len = renderTranscript([m], messageCharsFor(maxChars)).length;
     if (cur.length && size + len > maxChars) {
       chunks.push(cur);
       cur = [];
@@ -127,7 +143,7 @@ export async function compact(wire: WireMessage[], deps: CompactionDeps, opts: C
   const tail = elided.wire.slice(cut);
   let summary: string | undefined;
   for (const chunk of chunkMessages(older, opts.maxChunkChars)) {
-    summary = (await deps.summarize(renderTranscript(chunk), summary)).trim();
+    summary = (await deps.summarize(renderTranscript(chunk, messageCharsFor(opts.maxChunkChars)), summary)).trim();
   }
   const head: WireMessage[] = [{ role: 'user', content: `${SUMMARY_PREFIX}\n\n${summary ?? ''}` }];
   if (tail[0]?.role !== 'assistant') head.push({ role: 'assistant', content: 'Understood. Continuing from the summary.' });

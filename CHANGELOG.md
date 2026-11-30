@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Long sessions no longer stutter as they grow. The chat view now receives only the messages and cards that changed, instead of the whole conversation (screenshots included) on every update, and unchanged messages are not redrawn. While the agent works, the session is saved every few seconds instead of after every pause in streaming.
+- Compaction no longer fails on every turn after one huge pasted message: a message too large for a summary request is shortened (its start and end are kept) in the summarizer's input.
+- The history list recovers sessions that another VS Code window with no folder open dropped from the shared index while saving at the same time, and drops entries whose session was deleted in another window.
 - `write_file` and `edit_file` refuse a file that is open with unsaved changes in an editor, and ask for it to be saved or discarded first. Before, the agent wrote the file on disk, and VS Code then reported a conflict on save in which either change could be lost.
 - Connecting to Open WebUI gives up after 20 seconds with a message, instead of showing "Connecting" forever when a server accepts the connection but never answers. The web search check has the same limit.
 - A rewind that could not restore a file (for example, one another program has open) keeps its rewind point, so you can retry once the file is free. A code-only rewind keeps the rewind points of later messages; before, their rewind buttons stopped working.

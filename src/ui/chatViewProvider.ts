@@ -4,6 +4,7 @@ import type { StreamDelta } from '../owui/streamAssembler';
 import type { FromWebview, ToWebview, ToolCardUpdate } from '../shared/protocol';
 import { openDiff } from './diffView';
 import { createNonce, renderHtml } from './html';
+import { TranscriptSync } from './transcriptSync';
 
 const FLUSH_MS = 40;
 
@@ -19,6 +20,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   private readonly queued: ToWebview[] = [];
   private flushTimer: ReturnType<typeof setTimeout> | undefined;
   private viewDisposables: vscode.Disposable[] = [];
+  private readonly sync = new TranscriptSync();
 
   constructor(
     private readonly extensionUri: vscode.Uri,
@@ -28,7 +30,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     controller.setListener({
       state: (state) => {
         this.flush();
-        this.post({ type: 'state', state: structuredClone(state) });
+        this.post(this.sync.message(state));
       },
       delta: (id, d) => {
         const key = `${id}:${d.kind}`;
@@ -97,6 +99,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     switch (m.type) {
       case 'ready':
         this.ready = true;
+        // A page that (re)loads has nothing yet, so it gets the whole state.
+        this.sync.reset();
         this.controller.emitState();
         for (const msg of this.queued.splice(0)) this.post(msg);
         void this.controller.ensureConnected();

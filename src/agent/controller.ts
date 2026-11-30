@@ -493,8 +493,11 @@ export class AgentController implements vscode.Disposable {
   private scheduleSave(): void {
     if (!this.dirty) return;
     if (this.saveTimer) clearTimeout(this.saveTimer);
-    const overdue = Date.now() - this.firstUnsavedChange > 10_000;
-    this.saveTimer = setTimeout(() => void this.saveNow(), overdue ? 0 : 1500);
+    // While the agent works, nearly every streamed token is a change; saving a long session (all of it, every time)
+    // that often makes the editor stutter. Save less often then, and soon after the run ends (the final change).
+    const busy = this.session.busy;
+    const overdue = Date.now() - this.firstUnsavedChange > (busy ? 30_000 : 10_000);
+    this.saveTimer = setTimeout(() => void this.saveNow(), overdue ? 0 : busy ? 5000 : 1500);
   }
 
   saveNow(): Promise<void> {

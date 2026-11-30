@@ -123,7 +123,33 @@ export class HistoryStore {
   }
 
   list(): Promise<SessionSummary[]> {
-    return this.serial(async () => (await this.readIndex()).sort((a, b) => b.updated - a.updated));
+    return this.serial(async () => (await this.reconcile(await this.readIndex())).sort((a, b) => b.updated - a.updated));
+  }
+
+  /**
+   * Windows with no folder open share one history folder, and each rewrites the whole index after a save, so two
+   * windows saving at once can drop each other's entries. The session files themselves are never lost, so the
+   * index is checked against them: sessions missing from it are added back and entries without a file removed.
+   */
+  private async reconcile(index: SessionSummary[]): Promise<SessionSummary[]> {
+    let ids: Set<string>;
+    try {
+      ids = new Set((await readdir(this.dir)).filter((n) => n.endsWith('.json') && n !== INDEX).map((n) => n.slice(0, -5)));
+    } catch {
+      return index;
+    }
+    const known = new Set(index.map((s) => s.id));
+    const kept = index.filter((s) => ids.has(s.id));
+    const added: SessionSummary[] = [];
+    for (const id of ids) {
+      if (known.has(id)) continue;
+      const r = await this.load(id).catch(() => undefined);
+      if (r) added.push(summarize(r));
+    }
+    if (!added.length && kept.length === index.length) return index;
+    const next = [...kept, ...added];
+    await this.writeIndex(next);
+    return next;
   }
 
   async search(query: string): Promise<SessionSummary[]> {
