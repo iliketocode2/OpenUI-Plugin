@@ -339,4 +339,44 @@ describe('chat view page', () => {
     await send({ type: 'insertText', text: '@src/a.ts ' });
     await expect.poll(() => page.inputValue('#prompt')).toContain('@src/a.ts');
   });
+
+  it('recalls earlier messages with Up and Down, and gives the draft back', async () => {
+    const user = (id: string, text: string): TranscriptItem => ({ id, kind: 'user', text, ts: 1 });
+    await send({ type: 'state', state: viewState([user('u1', 'first message'), user('u2', 'second\nmessage')]) });
+    await page.click('#prompt');
+    await page.keyboard.type('third');
+    await page.keyboard.press('Control+Enter');
+    expect((await posted('send')).map((m) => m.text)).toEqual(['third']);
+
+    await page.keyboard.type('my draft');
+    await page.keyboard.press('Home');
+    const values: string[] = [];
+    for (const key of ['ArrowUp', 'ArrowUp', 'ArrowUp', 'ArrowUp', 'ArrowDown', 'ArrowDown', 'ArrowDown']) {
+      await page.keyboard.press(key);
+      values.push(await page.inputValue('#prompt'));
+    }
+    // Up stops at the oldest message. The recalled message spans two lines and Down starts with the caret at the
+    // start of the oldest one, so it steps forward instead of moving inside it.
+    expect(values).toEqual(['third', 'second\nmessage', 'first message', 'first message', 'second\nmessage', 'third', 'my draft']);
+  });
+
+  it('explains that the first reply is the slowest, and keeps later waits short', async () => {
+    const waiting = (id: string): TranscriptItem => ({ id, kind: 'assistant', text: '', reasoning: '', ts: 1, streaming: true });
+    await send({ type: 'state', state: viewState([waiting('a1')], true) });
+    await expect.poll(() => page.locator('.pending').textContent()).toBe('Waiting for the model… The first reply always takes the longest while the server loads it.');
+    const done: TranscriptItem = { id: 'a1', kind: 'assistant', text: 'Hi.', reasoning: '', ts: 1, streaming: false };
+    await send({ type: 'state', state: viewState([done, { id: 'u2', kind: 'user', text: 'next', ts: 2 }, waiting('a2')], true) });
+    await expect.poll(() => page.locator('.pending').textContent()).toBe('Waiting for the model…');
+  });
+
+  it('copies a finished answer without its thinking, and offers no copy while it streams', async () => {
+    const answer = (streaming: boolean): TranscriptItem => ({ id: 'a1', kind: 'assistant', text: '<think>hmm</think>Use **npm test**.', reasoning: '', ts: 1, streaming });
+    await send({ type: 'state', state: viewState([answer(true)], true) });
+    await page.waitForSelector('.msg-assistant');
+    expect(await page.locator('.copy').count()).toBe(0);
+    await send({ type: 'state', state: viewState([answer(false)]) });
+    await page.getByRole('button', { name: 'Copy this answer' }).click();
+    expect(await posted('copyText')).toEqual([{ type: 'copyText', text: 'Use **npm test**.' }]);
+    await expect.poll(() => page.locator('.copy').textContent()).toBe('Copied ✓');
+  });
 });

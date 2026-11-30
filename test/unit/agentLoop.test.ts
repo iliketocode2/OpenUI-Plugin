@@ -74,6 +74,29 @@ describe('agent loop (native tool calls)', () => {
     expect(t.approvalsSeen.map((a) => a.approval?.kind)).toEqual(['command']);
   });
 
+  it('asks once more after an empty reply, with the same request, and shows the answer', async () => {
+    const t = await harness();
+    mock.enqueue(say(''), say('Here is the answer.'));
+    await t.session.send('explain the project', t.ctx);
+    expect(mock.chatRequests()).toHaveLength(2);
+    expect(body(1).messages).toEqual(body(0).messages);
+    const kinds = t.session.transcript.map((x) => x.kind);
+    expect(kinds).not.toContain('warning');
+    expect(t.session.transcript.find((x) => x.kind === 'notice')).toMatchObject({ text: 'The model returned an empty reply. Asking it again.' });
+    expect(t.session.transcript.filter((x) => x.kind === 'assistant').map((x) => x.text)).toEqual(['Here is the answer.']);
+  });
+
+  it('gives up with advice after a second empty reply', async () => {
+    const t = await harness();
+    mock.enqueue(say(''), say(''), say('not requested'));
+    await t.session.send('explain the project', t.ctx);
+    expect(mock.chatRequests()).toHaveLength(2);
+    expect(t.warnings.concat(t.session.transcript.flatMap((x) => (x.kind === 'warning' ? [x.text] : [])))).toContainEqual(
+      expect.stringMatching(/empty reply again\. Try rephrasing/),
+    );
+    expect(t.session.busy).toBe(false);
+  });
+
   it('always asks before writing outside the workspace, even in auto mode', async () => {
     const t = await harness({ mode: 'auto', approve: () => ({ decision: 'deny', feedback: 'stay in the workspace' }) });
     const outside = path.join(path.dirname(t.workspace), 'owui-outside-write.txt');

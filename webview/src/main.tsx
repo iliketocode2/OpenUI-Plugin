@@ -10,6 +10,8 @@ import { SummaryCard } from './Summary';
 import { QuestionCard, TodoPanel } from './Question';
 import { ToolCard } from './ToolCard';
 import { reducer } from './state';
+import { IDLE, caretAllows, remember, step, type Recall } from './inputHistory';
+import { stripThinkTags } from '../../src/owui/reasoning';
 
 
 function App() {
@@ -70,6 +72,8 @@ function App() {
     return () => document.removeEventListener('keydown', onKey);
   }, []);
   const waiting = state?.transcript.some((t) => (t.kind === 'tool' && t.status === 'awaiting-approval') || (t.kind === 'question' && t.status === 'open')) ?? false;
+  const transcript = state?.transcript;
+  const pastMessages = useMemo(() => (transcript ?? []).flatMap((t) => (t.kind === 'user' ? [t.text] : [])), [transcript]);
   useEffect(() => {
     if (waiting) setAnnouncement('The agent is waiting for your input.');
   }, [waiting]);
@@ -100,7 +104,15 @@ function App() {
         <Transcript items={state.transcript} busy={busy} planReady={planReady(state)} />
       )}
       <TodoPanel todos={state.todos} stale={!!state.todosStale && !busy} />
-      <Composer busy={busy} disabled={!state.selectedModel} warming={state.warmUp?.status === 'warming'} mode={state.mode} inputRef={inputRef} insertRef={insertRef} />
+      <Composer
+        busy={busy}
+        disabled={!state.selectedModel}
+        warming={state.warmUp?.status === 'warming'}
+        mode={state.mode}
+        pastMessages={pastMessages}
+        inputRef={inputRef}
+        insertRef={insertRef}
+      />
       <div class="sr-only" role="status" aria-live="polite">
         {announcement}
       </div>
@@ -309,6 +321,7 @@ function planReady(state: ViewState): boolean {
 function Transcript({ items, busy, planReady }: { items: TranscriptItem[]; busy: boolean; planReady: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
+  const firstReplyId = items.find((t) => t.kind === 'assistant')?.id;
   const onScroll = () => {
     const el = ref.current;
     if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
@@ -329,7 +342,7 @@ function Transcript({ items, busy, planReady }: { items: TranscriptItem[]; busy:
     <main class="transcript" ref={ref} onScroll={onScroll} onClick={onClick} aria-label="Conversation" tabIndex={0}>
       {!items.length && <p class="empty">Ask a question to start.</p>}
       {items.map((item) => (
-        <Item key={item.id} item={item} busy={busy} />
+        <Item key={item.id} item={item} busy={busy} firstReply={item.id === firstReplyId} />
       ))}
       {planReady && (
         <div class="plan-actions">
@@ -347,7 +360,7 @@ function time(ts: number): string {
   return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
-function Item({ item, busy }: { item: TranscriptItem; busy: boolean }) {
+function Item({ item, busy, firstReply }: { item: TranscriptItem; busy: boolean; firstReply: boolean }) {
   switch (item.kind) {
     case 'user':
       return (
@@ -361,7 +374,7 @@ function Item({ item, busy }: { item: TranscriptItem; busy: boolean }) {
         </article>
       );
     case 'assistant':
-      return <AssistantItem item={item} />;
+      return <AssistantItem item={item} firstReply={firstReply} />;
     case 'tool':
       return <ToolCard item={item} />;
     case 'question':
@@ -421,7 +434,7 @@ function Item({ item, busy }: { item: TranscriptItem; busy: boolean }) {
   }
 }
 
-function AssistantItem({ item }: { item: Extract<TranscriptItem, { kind: 'assistant' }> }) {
+function AssistantItem({ item, firstReply }: { item: Extract<TranscriptItem, { kind: 'assistant' }>; firstReply: boolean }) {
   const html = useMemo(() => renderMarkdown(item.text), [item.text]);
   const thinking = item.streaming && !item.text;
   return (
@@ -430,6 +443,7 @@ function AssistantItem({ item }: { item: Extract<TranscriptItem, { kind: 'assist
         <span class="who">Assistant</span>
         <time>{time(item.ts)}</time>
         {item.stopped && <span class="tag">Stopped</span>}
+        {!item.streaming && item.text.trim() && <CopyButton text={item.text} />}
       </div>
       {item.reasoning && (
         <details class="reasoning">
@@ -437,10 +451,38 @@ function AssistantItem({ item }: { item: Extract<TranscriptItem, { kind: 'assist
           <div class="reasoning-body plain">{item.reasoning}</div>
         </details>
       )}
-      {thinking && !item.reasoning && <div class="pending">Waiting for the model…</div>}
+      {thinking && !item.reasoning && (
+        <div class="pending">
+          {/* The server loads the model and reads the agent's instructions before the first reply, so it is the slowest. */}
+          {firstReply ? 'Waiting for the model… The first reply always takes the longest while the server loads it.' : 'Waiting for the model…'}
+        </div>
+      )}
       {item.text && <div class="msg-body markdown" dangerouslySetInnerHTML={{ __html: html }} />}
       {item.interrupted && <div class="interrupted">{item.interrupted}</div>}
     </article>
+  );
+}
+
+/** Copies the answer as Markdown, the way the model wrote it, through VS Code's clipboard. */
+function CopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return undefined;
+    const timer = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  return (
+    <button
+      class="link copy"
+      title="Copy this answer as Markdown"
+      aria-label={copied ? 'Copied' : 'Copy this answer'}
+      onClick={() => {
+        post({ type: 'copyText', text: stripThinkTags(text).trim() });
+        setCopied(true);
+      }}
+    >
+      {copied ? 'Copied ✓' : 'Copy'}
+    </button>
   );
 }
 
@@ -456,6 +498,7 @@ function Composer({
   disabled,
   warming,
   mode,
+  pastMessages,
   inputRef,
   insertRef,
 }: {
@@ -463,15 +506,20 @@ function Composer({
   disabled: boolean;
   warming: boolean;
   mode: AgentMode;
+  /** The user's messages in the open conversation, oldest first. */
+  pastMessages: string[];
   inputRef: RefObject<HTMLTextAreaElement>;
   insertRef: RefObject<(text: string) => void>;
 }) {
-  const [text, setText] = useState(() => {
-    const saved = vscode.getState() as { draft?: string } | undefined;
-    return saved?.draft ?? '';
-  });
-  useEffect(() => vscode.setState({ draft: text }), [text]);
+  const saved = useMemo(() => (vscode.getState() as { draft?: string; sent?: string[] } | undefined) ?? {}, []);
+  const [text, setText] = useState(saved.draft ?? '');
+  const [sent, setSent] = useState<string[]>(() => (Array.isArray(saved.sent) ? saved.sent.filter((s) => typeof s === 'string') : []));
+  const recall = useRef<Recall>(IDLE);
+  useEffect(() => vscode.setState({ draft: text, sent }), [text, sent]);
+  // Messages sent from this view, then any older ones in the open conversation (after a resume, for example).
+  const entries = useMemo(() => pastMessages.reduceRight((acc, m) => (acc.includes(m) ? acc : [...acc, m]), sent), [sent, pastMessages]);
   insertRef.current = (insert: string) => {
+    recall.current = IDLE;
     setText((prev) => (prev && !prev.endsWith('\n') && !prev.endsWith(' ') ? `${prev}\n${insert}` : `${prev}${insert}`));
     inputRef.current?.focus();
   };
@@ -479,10 +527,25 @@ function Composer({
   const send = () => {
     if (busy || disabled || !text.trim()) return;
     post({ type: 'send', text });
+    setSent((prev) => remember(prev, text));
+    recall.current = IDLE;
     setText('');
   };
   const onKeyDown = (e: KeyboardEvent) => {
-    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+    const box = e.target as HTMLTextAreaElement;
+    const direction = e.key === 'ArrowUp' ? 'up' : e.key === 'ArrowDown' ? 'down' : undefined;
+    if (direction && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing && caretAllows(direction, box.value, box.selectionStart, box.selectionEnd)) {
+      const next = step(entries, recall.current, direction, box.value);
+      if (!next) return;
+      e.preventDefault();
+      recall.current = next.recall;
+      // Up leaves the caret at the start and Down at the end, so pressing the same key again keeps stepping. Set both
+      // now rather than after the render, or a quick second press would see the old caret and move it instead.
+      const at = direction === 'up' ? 0 : next.text.length;
+      box.value = next.text;
+      box.setSelectionRange(at, at);
+      setText(next.text);
+    } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       send();
     } else if (e.key === 'Escape' && busy) {
@@ -505,7 +568,11 @@ function Composer({
             ? 'The model is loading. You can send now; the reply starts once it has loaded.'
             : 'Ask anything (Ctrl+Enter to send, /plan to plan first, /compact to shrink the context)'
         }
-        onInput={(e) => setText((e.target as HTMLTextAreaElement).value)}
+        onInput={(e) => {
+          // Editing a recalled message makes it the draft; Up starts again from the newest message.
+          recall.current = IDLE;
+          setText((e.target as HTMLTextAreaElement).value);
+        }}
         onKeyDown={onKeyDown}
       />
       <div class="composer-actions">
