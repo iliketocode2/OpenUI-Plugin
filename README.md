@@ -39,9 +39,9 @@
 
 | | |
 |---|---|
-| 🔒 **Your code stays home**<br>Every request goes to the one Open WebUI address you set. No telemetry, analytics, update checks or CDNs. | 🛡️ **You stay in control**<br>Edits show as diffs to apply or deny. Commands ask unless you allow-list them, and risky ones always warn. |
-| ↩️ **Undo anything it did**<br>Rewind the agent's file changes, the conversation or both, from any of your messages. | 🧭 **Plan first, then build**<br>`/plan` investigates read-only and proposes steps; one click carries them out. |
-| 🧾 **Honest reports**<br>A run summary lists the files changed and the exit code of every command, recorded by the extension, not the model. | ⚡ **Fast on local hardware**<br>Built for Ollama: a stable prompt that stays cached, a fixed context size, and a warm-up before you type. |
+| **Your code stays home**<br>Every request goes to the one Open WebUI address you set. No telemetry, analytics, update checks or CDNs. | **You stay in control**<br>Edits show as diffs to apply or deny. Commands ask unless you allow-list them, and risky ones always warn. |
+| **Undo anything it did**<br>Rewind the agent's file changes, the conversation or both, from any of your messages. | **Plan first, then build**<br>`/plan` investigates read-only and proposes steps; one click carries them out. |
+| **Honest reports**<br>A run summary lists the files changed and the exit code of every command, recorded by the extension, not the model. | **Fast on local hardware**<br>Built for Ollama: a stable prompt that stays cached, a fixed context size, and a warm-up before you type. |
 
 ## Quick start
 
@@ -179,6 +179,7 @@ npm run check           # type-check, lint, all of the above, VS Code integratio
 npm run package         # owui-agent-<version>.vsix
 npm run notices         # regenerate THIRD_PARTY_NOTICES.md after changing dependencies
 node scripts/readme-shots.mjs   # regenerate the README screenshots from the real chat view
+node scripts/readme-diagram.mjs # render assets/how-it-works.puml (PlantUML) to the light and dark SVGs
 ```
 
 Releases are published from version tags by CI; see [docs/RELEASING.md](docs/RELEASING.md).

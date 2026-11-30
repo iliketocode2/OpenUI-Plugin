@@ -1,0 +1,92 @@
+@startuml how-it-works
+' How OWUI Agent connects, for the README's "Privacy and safety" section.
+' Rendered twice, to assets/how-it-works-light.svg and how-it-works-dark.svg: set $DARK to 1 for the dark version.
+' Colors are VS Code's Light Modern and Dark Modern, as in the README's screenshots.
+
+!if %not(%variable_exists("$DARK"))
+!$DARK = 0
+!endif
+
+!if $DARK == 1
+!$BG = "#181818"
+!$BOX = "#1f1f1f"
+!$FG = "#e8e8e8"
+!$SOFT = "#cccccc"
+!$LINE = "#3c3c3c"
+!$FAINT = "#9d9d9d"
+!$GUARD_LINE = "#4daafc"
+!$GUARD_FILL = "#14273a"
+!$SERVER_LINE = "#89d185"
+!$SERVER_FILL = "#1a2a1a"
+!$BLOCKED_LINE = "#f14c4c"
+!$BLOCKED_FILL = "#3a1d1d"
+!else
+!$BG = "#f8f8f8"
+!$BOX = "#ffffff"
+!$FG = "#1f1f1f"
+!$SOFT = "#3b3b3b"
+!$LINE = "#d4d4d4"
+!$FAINT = "#767676"
+!$GUARD_LINE = "#005fb8"
+!$GUARD_FILL = "#e8f1fb"
+!$SERVER_LINE = "#388a34"
+!$SERVER_FILL = "#ebf4ea"
+!$BLOCKED_LINE = "#c42b1c"
+!$BLOCKED_FILL = "#fbeceb"
+!endif
+
+skinparam backgroundColor $BG
+skinparam defaultFontName "Segoe UI"
+skinparam defaultFontSize 14
+skinparam shadowing false
+skinparam roundCorner 14
+skinparam nodesep 40
+skinparam ranksep 60
+skinparam ArrowColor $FAINT
+skinparam ArrowThickness 1.6
+skinparam ArrowFontColor $SOFT
+skinparam ArrowFontSize 12
+skinparam rectangle {
+  BackgroundColor $BOX
+  BorderColor $LINE
+  FontColor $SOFT
+  StereotypeFontColor $FAINT
+}
+skinparam rectangle<<guard>> {
+  BackgroundColor $GUARD_FILL
+  BorderColor $GUARD_LINE
+  BorderThickness 2
+}
+skinparam rectangle<<server>> {
+  BackgroundColor $SERVER_FILL
+  BorderColor $SERVER_LINE
+}
+skinparam rectangle<<blocked>> {
+  BackgroundColor $BLOCKED_FILL
+  BorderColor $BLOCKED_LINE
+}
+skinparam rectangle<<outside>> {
+  BackgroundColor $BG
+  BorderColor $FAINT
+  BorderStyle dashed
+}
+hide stereotype
+
+rectangle "<size:16><b><color:$FG>VS Code: OWUI Agent</color></b></size>\nagent loop and tools\nasks before edits and commands\ncheckpoints for rewind" as vscodeBox
+rectangle "<size:16><b><color:$FG>Egress guard</color></b></size>\nthe only destination is\nyour Open WebUI server\nredirects checked again" as guardBox <<guard>>
+rectangle "<size:16><b><color:$FG>Your Open WebUI</color></b></size>\nmodels and chat completions\noptional web search\nthrough your SearXNG" as owuiBox <<server>>
+rectangle "<size:16><b><color:$FG>Your model</color></b></size>\nserved by Open WebUI,\nfor example Ollama\non your own hardware" as modelBox
+
+rectangle "<size:16><b><color:$BLOCKED_LINE>Any other host is refused</color></b></size>\nno telemetry, analytics,\nupdate checks, CDNs\nor font downloads" as refusedBox <<blocked>>
+rectangle "<size:16><b><color:$FG>Browser tool (opt-in)</color></b></size>\nyour Chrome or Edge, localhost only\nasks once per local address and port\nother hosts go to a refusing proxy" as browserBox
+rectangle "<size:16><b><color:$FG>Outside the guard, commands you approve</color></b></size>\nthey run in your shell with your privileges\nand can reach the internet like any program\n(npm install, git push)" as commandsBox <<outside>>
+
+' Explicit directions: the main path runs left to right, the side channels hang below it.
+vscodeBox -right-> guardBox
+guardBox -right-> owuiBox
+owuiBox -right-> modelBox
+guardBox -down[$BLOCKED_LINE]-> refusedBox : blocked
+vscodeBox -down[dashed]-> browserBox
+owuiBox -down[hidden]-> commandsBox
+
+@enduml
