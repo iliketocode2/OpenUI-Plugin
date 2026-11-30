@@ -95,6 +95,15 @@ async function send(msg: ToWebview): Promise<void> {
   await page.evaluate((m) => window.postMessage(m, '*'), msg);
 }
 
+// Home, End and Ctrl+Home are not caret moves in a macOS textarea (Cmd+Up is), so place the caret directly.
+async function caretTo(where: 'start' | 'end'): Promise<void> {
+  await page.evaluate((w) => {
+    const box = document.getElementById('prompt') as HTMLTextAreaElement;
+    const at = w === 'start' ? 0 : box.value.length;
+    box.setSelectionRange(at, at);
+  }, where);
+}
+
 async function posted(type?: string): Promise<{ type: string; [k: string]: unknown }[]> {
   const all = await page.evaluate(() => (window as unknown as { posted: { type: string }[] }).posted);
   return type ? all.filter((m) => m.type === type) : all;
@@ -349,7 +358,7 @@ describe('chat view page', () => {
     expect((await posted('send')).map((m) => m.text)).toEqual(['third']);
 
     await page.keyboard.type('my draft');
-    await page.keyboard.press('Home');
+    await caretTo('start');
     const values: string[] = [];
     for (const key of ['ArrowUp', 'ArrowUp', 'ArrowUp', 'ArrowUp', 'ArrowDown', 'ArrowDown', 'ArrowDown']) {
       await page.keyboard.press(key);
@@ -369,12 +378,12 @@ describe('chat view page', () => {
     expect(await page.inputValue('#prompt')).toBe(long);
 
     // From the start, Up recalls. Editing the recalled message keeps the long draft as the newest history entry.
-    await page.keyboard.press('Control+Home');
+    await caretTo('start');
     await page.keyboard.press('ArrowUp');
     expect(await page.inputValue('#prompt')).toBe('sent before');
-    await page.keyboard.press('End');
+    await caretTo('end');
     await page.keyboard.type('!');
-    await page.keyboard.press('Control+Home');
+    await caretTo('start');
     await page.keyboard.press('ArrowUp');
     expect(await page.inputValue('#prompt')).toBe(long);
   });
