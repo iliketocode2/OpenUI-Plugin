@@ -57,6 +57,8 @@ export interface ToolContext {
   todos(): TodoItem[];
   beforeWrite(absolute: string): Promise<void>;
   afterWrite(absolute: string): Promise<void>;
+  /** Whether the file is open in an editor with changes the user hasn't saved. Absent outside VS Code. */
+  hasUnsavedChanges?(absolute: string): boolean;
   skills: Skill[];
   workspaceDirCreated(dir: string): void;
   browser(): BrowserSession;

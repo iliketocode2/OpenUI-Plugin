@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- `write_file` and `edit_file` refuse a file that is open with unsaved changes in an editor, and ask for it to be saved or discarded first. Before, the agent wrote the file on disk, and VS Code then reported a conflict on save in which either change could be lost.
+- Connecting to Open WebUI gives up after 20 seconds with a message, instead of showing "Connecting" forever when a server accepts the connection but never answers. The web search check has the same limit.
+- A rewind that could not restore a file (for example, one another program has open) keeps its rewind point, so you can retry once the file is free. A code-only rewind keeps the rewind points of later messages; before, their rewind buttons stopped working.
+- The agent's instructions are rebuilt when a setting they mention changes, such as the shell commands run in. Before, a session kept describing the old shell, so the model could keep writing Bash after a switch to PowerShell.
+- Two messages sent in quick succession (or a message sent during the background warm-up) no longer start a session without its AGENTS.md, project memory and skills.
+
 ## 0.4.0 — 2026-11-29
 
 - Ready for the VS Code Marketplace and Open VSX: the listing has the new icon, a Preview badge, keywords and a screenshot, and the install steps in the README, the extension's page and the setup guide start with the stores (the `.vsix` from GitHub Releases still works). Releases publish to both stores through trusted publishing once it is set up; see `docs/RELEASING.md`.

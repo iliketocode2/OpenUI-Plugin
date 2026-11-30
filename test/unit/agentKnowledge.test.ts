@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { SUMMARY_PREFIX } from '../../src/agent/compaction';
+import type { RunContext } from '../../src/agent/session';
 import type { WireMessage } from '../../src/owui/types';
 import { createHarness, tools, type Harness, type HarnessOptions } from '../helpers/agent';
 import { MockOwui, sseChunks } from '../mock-owui/server';
@@ -30,6 +31,38 @@ const body = (i: number) => mock.chatRequests()[i]!.body as { messages: WireMess
 const system = (i: number) => String(body(i).messages[0]!.content);
 const say = (content: string) => ({ kind: 'sse' as const, chunks: sseChunks({ content }) });
 const call = (content: string, ...calls: { name: string; arguments: object }[]) => ({ kind: 'sse' as const, chunks: sseChunks({ content, toolCalls: calls }) });
+
+describe('building the frozen prompt', () => {
+  type WithPrompt = { prompt(ctx: RunContext): Promise<{ system: string }> };
+
+  it('waits for a context load already in progress instead of freezing a prompt without it', async () => {
+    const t = await harness({ mode: 'ask' });
+    let loads = 0;
+    const ctx: RunContext = {
+      ...t.ctx,
+      loadContext: async () => {
+        loads++;
+        await new Promise((r) => setTimeout(r, 30));
+        return { sections: ['# Project instructions\nAlways use pnpm.'], skills: [] };
+      },
+    };
+    const session = t.session as unknown as WithPrompt;
+    const [a, b] = await Promise.all([session.prompt(ctx), session.prompt(ctx)]);
+    expect(a.system).toContain('Always use pnpm.');
+    expect(b.system).toContain('Always use pnpm.');
+    expect(loads).toBe(1);
+  });
+
+  it('rebuilds the prompt when the instructions change, but not for a new date', async () => {
+    const t = await harness({ mode: 'ask' });
+    const session = t.session as unknown as WithPrompt;
+    const withInstructions = (text: string): RunContext => ({ ...t.ctx, systemPrompt: () => text });
+    const first = await session.prompt(withInstructions('Shell: Git Bash (bash). Date: 2026-11-29'));
+    expect(await session.prompt(withInstructions('Shell: Git Bash (bash). Date: 2026-11-30'))).toBe(first);
+    const switched = await session.prompt(withInstructions('Shell: PowerShell (pwsh). Date: 2026-11-30'));
+    expect(switched.system).toContain('PowerShell');
+  });
+});
 
 describe('memory and skills in the system prompt', () => {
   it('includes AGENTS.md, the memory index and skills, and returns the task list in the tool result', async () => {

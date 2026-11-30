@@ -1,6 +1,6 @@
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
-import { fail, ok, type Tool } from '../types';
+import { fail, ok, type Tool, type ToolContext, type ToolResult } from '../types';
 import { changeSummary, computeDiff, countLines, decodeUtf8, plural } from './diffing';
 
 /** The file's text, or undefined when it does not exist. Throws for folders and for files that are not UTF-8,
@@ -23,6 +23,13 @@ async function readExisting(file: string, display: string): Promise<string | und
 }
 
 const BOM = '﻿';
+
+/** Writing a file that is open with unsaved changes would make VS Code report a conflict on the next save, and the
+ * user could keep their version without noticing that it discards the agent's change (or the reverse). */
+function unsavedChanges(ctx: ToolContext, target: { absolute: string; display: string }): ToolResult | undefined {
+  if (!ctx.hasUnsavedChanges?.(target.absolute)) return undefined;
+  return fail(`${target.display} has unsaved changes in an editor. Ask the user to save or discard them, then read the file again and retry.`);
+}
 
 function usesCrlf(text: string): boolean {
   return /\r\n/.test(text) && !/(^|[^\r])\n/.test(text);
@@ -53,6 +60,8 @@ export const writeFileTool: Tool<WriteArgs> = {
   title: (a) => `Write ${a.path}`,
   async prepare(args, ctx) {
     const target = ctx.paths.resolve(args.path);
+    const unsaved = unsavedChanges(ctx, target);
+    if (unsaved) return unsaved;
     const before = await readExisting(target.absolute, target.display).catch((e: Error) => e);
     if (before instanceof Error) return fail(before.message);
     let content = before !== undefined && usesCrlf(before) && !args.content.includes('\r\n') ? toCrlf(args.content) : args.content;
@@ -75,6 +84,8 @@ export const writeFileTool: Tool<WriteArgs> = {
               : `${target.display} changed on disk since the write was prepared. Read it again and retry.`,
           );
         }
+        const unsavedNow = unsavedChanges(ctx, target);
+        if (unsavedNow) return unsavedNow;
         await ctx.beforeWrite(target.absolute);
         await mkdir(path.dirname(target.absolute), { recursive: true });
         await writeFile(target.absolute, content, 'utf8');
@@ -152,6 +163,8 @@ export const editFileTool: Tool<EditArgs> = {
   title: (a) => `Edit ${a.path}`,
   async prepare(args, ctx) {
     const target = ctx.paths.resolve(args.path);
+    const unsaved = unsavedChanges(ctx, target);
+    if (unsaved) return unsaved;
     const before = await readExisting(target.absolute, target.display).catch((e: Error) => e);
     if (before instanceof Error) return fail(before.message);
     if (before === undefined) return fail(`File not found: ${target.display}. Use write_file to create a new file.`);
@@ -188,6 +201,8 @@ export const editFileTool: Tool<EditArgs> = {
       async execute() {
         const current = await readExisting(target.absolute, target.display).catch(() => undefined);
         if (current !== before) return fail(`${target.display} changed on disk since the edit was prepared. Read it again and retry.`);
+        const unsavedNow = unsavedChanges(ctx, target);
+        if (unsavedNow) return unsavedNow;
         await ctx.beforeWrite(target.absolute);
         await writeFile(target.absolute, after, 'utf8');
         await ctx.afterWrite(target.absolute);
