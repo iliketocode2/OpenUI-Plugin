@@ -120,6 +120,34 @@ describe('CheckpointManager', () => {
     expect(r.failed).toEqual([real('gone.txt')]);
   });
 
+  it('keeps the checkpoints after a failed restore, so the user can retry once the file is free', async () => {
+    const cp = m.begin('dir');
+    await agentWrite('gone.txt', 'x');
+    await rm(file('gone.txt'));
+    await mkdir(file('gone.txt'));
+    await writeFile(path.join(file('gone.txt'), 'inside'), 'blocks rm');
+    expect((await m.rewind(cp.id)).failed).toEqual([real('gone.txt')]);
+    expect(m.get(cp.id)).toBeDefined();
+    await rm(file('gone.txt'), { recursive: true });
+    await writeFile(file('gone.txt'), 'x');
+    const retry = await m.rewind(cp.id);
+    expect([retry.deleted, retry.failed]).toEqual([[real('gone.txt')], []]);
+    expect(m.get(cp.id)).toBeUndefined();
+  });
+
+  it('can keep the checkpoints, so later rewind points still work after a code-only rewind', async () => {
+    await writeFile(file('f.txt'), 'v0');
+    const cp1 = m.begin('one');
+    await agentWrite('f.txt', 'v1');
+    const cp2 = m.begin('two');
+    await agentWrite('f.txt', 'v2');
+    await m.rewind(cp1.id, { keepCheckpoints: true });
+    expect(await readFile(file('f.txt'), 'utf8')).toBe('v0');
+    expect(m.get(cp2.id)).toBeDefined();
+    await m.rewind(cp2.id);
+    expect(await readFile(file('f.txt'), 'utf8')).toBe('v1');
+  });
+
   it('reverts a single file to its state before the checkpoint', async () => {
     await writeFile(file('x.txt'), 'orig');
     const cp = m.begin('r');

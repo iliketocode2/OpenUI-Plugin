@@ -78,6 +78,8 @@ export interface RunContext {
   onWorkspaceDirCreated(dir: string): void;
   toolEnabled(name: string): boolean;
   autoApproveSearches(): boolean;
+  /** Whether the file is open in an editor with unsaved changes, which a write to disk would conflict with. */
+  hasUnsavedChanges?(absolute: string): boolean;
 }
 
 interface PendingCall {
@@ -124,7 +126,7 @@ export class AgentSession {
   private requestStart = 0;
   private contextSections: string[] = [];
   private skills: Skill[] = [];
-  private contextLoaded = false;
+  private contextLoad: Promise<void> | undefined;
   private frozen: FrozenPrompt | undefined;
   /** The server's token count for the last request divided by the character-based estimate for it. Every estimate
    * is scaled by it, so planning uses the model's real tokenizer instead of a fixed ratio. */
@@ -183,7 +185,7 @@ export class AgentSession {
     if (!item || item.kind !== 'user') return undefined;
     let result: RewindResult | undefined;
     if (scope !== 'conversation' && item.checkpoint) {
-      result = await this.env.checkpoints.rewind(item.checkpoint);
+      result = await this.env.checkpoints.rewind(item.checkpoint, { keepCheckpoints: scope === 'code' });
       const display = (files: string[]) => files.map((f) => this.env.paths.classify(f).display).join(', ');
       if (result.skipped.length) this.pushWarning(`Not restored because they were not backed up (larger than 20 MB, or not regular files): ${display(result.skipped)}.`);
       if (result.failed.length) this.pushWarning(`Could not restore: ${display(result.failed)}. Check whether another program has them open.`);
@@ -362,27 +364,35 @@ export class AgentSession {
 
   /** Project instructions, memory and skills are read once per session; a memory change made with update_memory is
    * already in the conversation as that tool's result. */
-  private async loadContextOnce(ctx: RunContext): Promise<void> {
-    if (this.contextLoaded) return;
-    this.contextLoaded = true;
-    try {
-      const loaded = await ctx.loadContext();
-      this.contextSections = loaded.sections;
-      this.skills = loaded.skills;
-    } catch (e) {
-      log.warn(`Could not load AGENTS.md, project memory or skills: ${describeError(e)}`);
-      this.contextSections = [];
-      this.skills = [];
-    }
+  private loadContextOnce(ctx: RunContext): Promise<void> {
+    // Every caller waits for the same load: a second message sent while it runs (or the warm-up racing the first
+    // message) must not build a prompt without AGENTS.md, memory and skills, which would then stay frozen.
+    this.contextLoad ??= (async () => {
+      try {
+        const loaded = await ctx.loadContext();
+        this.contextSections = loaded.sections;
+        this.skills = loaded.skills;
+      } catch (e) {
+        log.warn(`Could not load AGENTS.md, project memory or skills: ${describeError(e)}`);
+        this.contextSections = [];
+        this.skills = [];
+      }
+    })();
+    return this.contextLoad;
   }
 
   private async prompt(ctx: RunContext): Promise<FrozenPrompt> {
     await this.loadContextOnce(ctx);
     const tools = this.env.tools.select({ vision: ctx.model.vision, hasSkills: this.skills.length > 0, enabled: (name) => ctx.toolEnabled(name) });
-    const key = [ctx.model.id, ...tools.map((t) => t.name)].join('|');
+    const instructions = ctx.systemPrompt();
+    const shells = this.env.shells.available().map((s) => s.id);
+    // The instructions name the shell commands run in and the enabled features, so a settings change (a switch to
+    // PowerShell, web access turned on) must rebuild the prompt. The date is left out of the key: the prompt stays
+    // byte-identical for the rest of a session that runs past midnight, so the server can keep reusing its cache.
+    const key = JSON.stringify([ctx.model.id, tools.map((t) => t.name), shells, instructions.replace(/\b\d{4}-\d{2}-\d{2}\b/g, '')]);
     if (this.frozen?.key === key) return this.frozen;
-    const defs = this.env.tools.definitions(tools, { shells: this.env.shells.available().map((s) => s.id) });
-    const parts = [ctx.systemPrompt(), ...this.contextSections];
+    const defs = this.env.tools.definitions(tools, { shells });
+    const parts = [instructions, ...this.contextSections];
     const skills = describeSkills(this.skills);
     if (skills) parts.push(skills);
     this.frozen = { key, system: parts.join('\n\n'), tools, defs };
@@ -874,6 +884,7 @@ export class AgentSession {
       ask: (questions) => this.ask(questions, signal),
       beforeWrite: (absolute) => this.env.checkpoints.recordBeforeWrite(absolute),
       afterWrite: (absolute) => this.env.checkpoints.recordAfterWrite(absolute),
+      hasUnsavedChanges: (absolute) => ctx.hasUnsavedChanges?.(absolute) ?? false,
       skills: this.skills,
       workspaceDirCreated: (dir) => ctx.onWorkspaceDirCreated(dir),
       browser: this.env.browser,

@@ -42,3 +42,28 @@ export function abortError(): Error {
   e.name = 'AbortError';
   return e;
 }
+
+export class TimeoutError extends Error {
+  override name = 'TimeoutError';
+}
+
+/**
+ * Runs `run` with a signal that aborts after `ms`, and settles by then even if `run` ignores the signal: a server
+ * that accepts the connection but never answers must not leave the caller waiting forever.
+ */
+export async function withTimeout<T>(ms: number, message: string, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      const e = new TimeoutError(message);
+      controller.abort(e);
+      reject(e);
+    }, ms);
+  });
+  try {
+    return await Promise.race([run(controller.signal), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}

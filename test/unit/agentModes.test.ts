@@ -164,6 +164,21 @@ describe('diffs and rewind', () => {
     await t.session.send('what now?', t.ctx);
     expect(String(body(mock.chatRequests().length - 1).messages.at(-1)!.content)).toMatch(/^\[Permission mode: [^\]]*\]\n\[Session scratchpad: [^\]]+\]\n\[The user rewound the workspace files[^\]]*\]\n\nwhat now\?$/);
   });
+
+  it('keeps the rewind points of later messages after a code-only rewind', async () => {
+    const t = await harness({ mode: 'auto' });
+    await writeFile(path.join(t.workspace, 'c.txt'), 'v0');
+    mock.enqueue(call('', { name: 'write_file', arguments: { path: 'c.txt', content: 'v1' } }), say('one'));
+    await t.session.send('first', t.ctx);
+    mock.enqueue(call('', { name: 'write_file', arguments: { path: 'c.txt', content: 'v2' } }), say('two'));
+    await t.session.send('second', t.ctx);
+    const [first, second] = t.session.transcript.filter((x) => x.kind === 'user');
+    await t.session.rewind(first!.id, 'code');
+    expect(await read(t, 'c.txt')).toBe('v0');
+    expect(await t.session.rewindPreview(second!.id)).toEqual([expect.objectContaining({ action: 'restore' })]);
+    await t.session.rewind(second!.id, 'code');
+    expect(await read(t, 'c.txt')).toBe('v1');
+  });
 });
 
 describe('stop right after sending', () => {

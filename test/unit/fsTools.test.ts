@@ -137,6 +137,30 @@ describe('files that are not UTF-8, and byte order marks', () => {
   });
 });
 
+describe('files with unsaved changes in an editor', () => {
+  it('refuses to write or edit them, before approval and again when applying', async () => {
+    const file = path.join(env.workspace, 'open.ts');
+    await writeFile(file, 'const a = 1;\n');
+    let dirty = true;
+    env.ctx.hasUnsavedChanges = (absolute) => dirty && absolute === file;
+    for (const r of [
+      await env.run(editFileTool, { path: 'open.ts', old_string: '1', new_string: '2' }),
+      await env.run(writeFileTool, { path: 'open.ts', content: 'x\n' }),
+    ]) {
+      expect(r.isError).toBe(true);
+      expect(r.content).toMatch(/open\.ts has unsaved changes in an editor/);
+    }
+    // The user starts typing while the approval is open.
+    dirty = false;
+    const prepared = (await editFileTool.prepare({ path: 'open.ts', old_string: '1', new_string: '2' }, env.ctx)) as { execute(): Promise<{ content: string; isError?: boolean }> };
+    dirty = true;
+    expect((await prepared.execute()).content).toMatch(/unsaved changes/);
+    expect(await readFile(file, 'utf8')).toBe('const a = 1;\n');
+    // Other files are not affected.
+    expect((await env.run(writeFileTool, { path: 'other.ts', content: 'x\n' })).isError).toBeFalsy();
+  });
+});
+
 describe('diffs of large changes', () => {
   it('summarizes a rewrite of a large file by line counts instead of blocking', () => {
     const before = Array.from({ length: 30000 }, (_, i) => `old line ${i}`).join('\n');

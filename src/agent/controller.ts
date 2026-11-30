@@ -19,6 +19,7 @@ import { isInsecureRemote, parseBaseUrl } from '../net/egress';
 import type { OwuiClient } from '../owui/client';
 import { HttpError, MissingApiKeyError } from '../owui/errors';
 import { resolveModel, type ResolvedModel, type ServerModel } from '../owui/models';
+import { TimeoutError, withTimeout } from '../owui/retry';
 import type { StreamDelta } from '../owui/streamAssembler';
 import { toolOutputChars } from '../owui/tokens';
 import type { Usage } from '../owui/types';
@@ -27,7 +28,7 @@ import { scratchRoot } from '../storage/scratchpad';
 import type { ToolRegistry } from '../tools/registry';
 import { ProcessManager } from '../tools/shell/processManager';
 import type { ShellRegistry } from '../tools/shell/shells';
-import type { PathGuard } from '../workspace/paths';
+import { realPath, type PathGuard } from '../workspace/paths';
 import { AgentSession, type RunContext } from './session';
 import { renderSystemPrompt } from './systemPrompt';
 import { describeError, log } from '../log';
@@ -147,11 +148,13 @@ export class AgentController implements vscode.Disposable {
       return;
     }
     try {
-      const versionRequest = this.deps.client.version().catch((e: unknown) => {
-        log.warn(`Could not read the Open WebUI version: ${describeError(e)}`);
-        return undefined;
+      const [version, models] = await withTimeout(CONNECT_TIMEOUT_MS, connectTimeoutMessage(conn.baseUrl), (signal) => {
+        const versionRequest = this.deps.client.version(signal).catch((e: unknown) => {
+          log.warn(`Could not read the Open WebUI version: ${describeError(e)}`);
+          return undefined;
+        });
+        return Promise.all([versionRequest, this.deps.client.listModels(signal)]);
       });
-      const [version, models] = await Promise.all([versionRequest, this.deps.client.listModels()]);
       if (seq !== this.refreshSeq) return;
       this.serverModels = models;
       this.connection = { ...conn, status: 'ok' };
@@ -444,7 +447,7 @@ export class AgentController implements vscode.Disposable {
       this.webStatus = { enabled: false, verification: 'unverified' };
       return;
     }
-    const info = await this.deps.web.engineInfo().catch((e: Error) => ({ status: 'error' as const, message: e.message }));
+    const info = await withTimeout(CONNECT_TIMEOUT_MS, 'no answer', (signal) => this.deps.web.engineInfo(signal)).catch((e: Error) => ({ status: 'error' as const, message: e.message }));
     if (info.status === 'ok') {
       if (!info.enabled) this.webStatus = { enabled: true, engine: info.engine, verification: 'disabled-on-server', detail: 'Web search is turned off in Open WebUI (Admin Panel → Settings → Web Search).' };
       else if (info.engine.toLowerCase() === 'searxng') this.webStatus = { enabled: true, engine: 'searxng', verification: 'verified' };
@@ -698,6 +701,11 @@ export class AgentController implements vscode.Disposable {
         return true;
       },
       autoApproveSearches: () => readSettings().webAutoApproveSearches,
+      hasUnsavedChanges: (absolute) => {
+        // Compare real paths, so an editor opened through a link or another spelling of the path still counts.
+        const target = samePathKey(realPath(absolute));
+        return vscode.workspace.textDocuments.some((d) => d.isDirty && d.uri.scheme === 'file' && samePathKey(realPath(d.uri.fsPath)) === target);
+      },
     };
   }
 
@@ -800,7 +808,19 @@ function sovereignty(model: ResolvedModel | undefined): SovereigntyLevel {
   return model.local ? 'local' : 'unverified';
 }
 
+function samePathKey(p: string): string {
+  return process.platform === 'win32' || process.platform === 'darwin' ? p.toLowerCase() : p;
+}
+
+/** How long connecting may take before the view reports it, instead of showing "Connecting" forever. */
+const CONNECT_TIMEOUT_MS = 20_000;
+
+function connectTimeoutMessage(baseUrl: string): string {
+  return `Open WebUI at ${baseUrl} did not answer within ${CONNECT_TIMEOUT_MS / 1000} seconds. Check that the server is running and that the base URL is right (a server that is still starting can take a minute), then click Retry.`;
+}
+
 function connectionMessage(e: unknown): string {
+  if (e instanceof TimeoutError) return e.message;
   if (e instanceof HttpError && e.isAuth) {
     return `Open WebUI rejected the API key (${e.message}). Check that the key is valid and that API keys are enabled for your account.`;
   }

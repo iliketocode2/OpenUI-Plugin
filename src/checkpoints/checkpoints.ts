@@ -109,7 +109,12 @@ export class CheckpointManager {
     return changes;
   }
 
-  async rewind(id: string): Promise<RewindResult> {
+  /**
+   * Restores the files the agent changed since checkpoint `id`. The checkpoints from `id` on are dropped only when
+   * every file was restored and `keepCheckpoints` is not set: a file that failed must stay restorable on a retry, and
+   * after a code-only rewind the later messages still show (and need) their own checkpoints.
+   */
+  async rewind(id: string, { keepCheckpoints = false }: { keepCheckpoints?: boolean } = {}): Promise<RewindResult> {
     const changes = await this.plan(id);
     const result: RewindResult = { restored: [], deleted: [], skipped: [], failed: [] };
     for (const c of changes) {
@@ -123,7 +128,7 @@ export class CheckpointManager {
         result.failed.push(c.absolute);
       }
     }
-    this.checkpoints.splice(this.checkpoints.findIndex((c) => c.id === id));
+    if (!keepCheckpoints && !result.failed.length) this.checkpoints.splice(this.checkpoints.findIndex((c) => c.id === id));
     return result;
   }
 
