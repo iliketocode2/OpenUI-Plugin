@@ -128,6 +128,8 @@ export interface ConnectionView {
   baseUrlError?: string;
   insecure: boolean;
   hasKey: boolean;
+  /** The server refused the stored key (HTTP 401 or 403), so the fix is a new key rather than settings. */
+  keyRejected?: boolean;
   status: 'unknown' | 'connecting' | 'ok' | 'error';
   error?: string;
   serverVersion?: string;

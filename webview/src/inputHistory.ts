@@ -3,6 +3,8 @@
 
 /** How many sent messages are remembered. */
 export const HISTORY_LIMIT = 100;
+/** Longer messages (a pasted file, for example) are not remembered: the history is saved on every keystroke. */
+export const ENTRY_LIMIT = 10_000;
 
 export interface Recall {
   /** Position in `entries` being shown, counted from the newest (0); -1 when showing the user's own draft. */
@@ -15,17 +17,18 @@ export const IDLE: Recall = { index: -1, draft: '' };
 
 /** Adds a sent message, newest first, without duplicates; an earlier copy moves to the front. */
 export function remember(entries: readonly string[], text: string): string[] {
-  if (!text.trim()) return [...entries];
+  if (!text.trim() || text.length > ENTRY_LIMIT) return [...entries];
   return [text, ...entries.filter((e) => e !== text)].slice(0, HISTORY_LIMIT);
 }
 
 /**
- * Up only recalls when the caret is on the first line and Down only when it is on the last, so the arrows still move
- * the caret inside a message that spans several lines.
+ * Up only recalls with the caret at the very start and Down only at the very end. Anywhere else the arrows move the
+ * caret as usual, including through a long line that wraps, which has no line break to tell where its first visual
+ * line ends; on the first line, Up moves the caret to the start first, so a second Up recalls.
  */
 export function caretAllows(direction: 'up' | 'down', text: string, start: number, end: number): boolean {
   if (start !== end) return false;
-  return direction === 'up' ? !text.slice(0, start).includes('\n') : !text.slice(end).includes('\n');
+  return direction === 'up' ? start === 0 : end === text.length;
 }
 
 /** The next step through the history, or undefined when there is nowhere to go (the key then does what it normally does). */

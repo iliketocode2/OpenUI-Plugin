@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.1 — 2026-11-30
+
+- Allow-listed commands run without asking only in the workspace. In the agent's scratchpad, where it writes files without asking, an allow-listed `npm test` or `git status` could run a `package.json` script or Git config the agent had just written, even in **Ask before edits**. They now ask, with a warning saying why.
+- `npm`, `pnpm` and `yarn` commands that point at another package (`-C`, `-w`, `--workspace`, `--dir`, `--cwd`, `--filter`) ask instead of running as allow-listed. Arguments after `--`, which go to the script, are not affected.
+- Git no longer uses a bare repository it finds by searching (`safe.bareRepository=explicit`). A plain folder holding `HEAD`, `config`, `objects/` and `refs/` has no `.git` folder to protect, and its config could make an allow-listed `git status` run a program.
+- Up only recalls an earlier message with the cursor at the very start of the box, and Down at the very end. Before, Up anywhere on the first line recalled, which in a long message that wraps meant a mid-line Up replaced the draft. Editing a recalled message now keeps the earlier draft as the newest history entry, and very long messages are not remembered.
+- An empty reply that follows a normal one gets its own retry. Before, only the first empty reply in a run was retried.
+- When a thinking model spends its whole output limit reasoning and stops before answering, its reasoning is no longer shown and kept as the answer. It stays in the reasoning panel, and a warning suggests turning off Thinking or raising the context size.
+- When Open WebUI rejects the API key, the connection banner offers **Replace API key**. When the server is reachable but offers no models, a banner explains where to fix that in Open WebUI, instead of a disabled Send button with no reason.
+
 ## 0.6.0 — 2026-11-30
 
 - Up and Down in the message box step through the messages you sent before, like a shell. Up recalls from the first line of the box and Down from the last, so the arrows still move the cursor inside a longer message. Down past the newest message gives back what you were typing.

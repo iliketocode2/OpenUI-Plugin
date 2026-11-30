@@ -85,7 +85,10 @@ export function decide({ mode, access, allowlist, autoApproveSearches }: PolicyI
       const a = assessCommand(access.command);
       const warnings = [...a.warnings];
       if (access.cwd.zone === 'outside') warnings.push(`Runs in ${access.cwd.display}, outside the workspace.`);
-      if (!warnings.length && access.cwd.zone !== 'outside' && isAllowlisted(access.command, allowlist)) return { kind: 'allow' };
+      // The agent writes to its scratchpad without asking, so an allow-listed "npm test" or "git status" there would
+      // run whatever package.json or git config it just wrote. Only the workspace counts for the allowlist.
+      if (access.cwd.zone === 'scratchpad') warnings.push('Runs in the agent\'s scratchpad, where it can write files without asking, so the allowlist does not apply.');
+      if (!warnings.length && access.cwd.zone === 'workspace' && isAllowlisted(access.command, allowlist)) return { kind: 'allow' };
       if (a.complex) warnings.push('Contains substitution, grouping, a nested shell or unusual characters that the allowlist cannot check; review it carefully.');
       const request: ApprovalRequest = {
         kind: 'command',

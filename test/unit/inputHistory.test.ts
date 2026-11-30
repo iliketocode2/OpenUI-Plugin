@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { HISTORY_LIMIT, IDLE, caretAllows, remember, step, type Recall } from '../../webview/src/inputHistory';
+import { ENTRY_LIMIT, HISTORY_LIMIT, IDLE, caretAllows, remember, step, type Recall } from '../../webview/src/inputHistory';
 
 describe('message box history', () => {
   it('remembers sent messages newest first, moves a repeat to the front and ignores blank ones', () => {
@@ -37,13 +37,18 @@ describe('message box history', () => {
     expect(step(['a'], IDLE, 'down', 'typing')).toBeUndefined();
   });
 
-  it('lets the arrows move the caret inside a message with several lines', () => {
+  it('only starts recalling with the caret at the very start (Up) or end (Down)', () => {
     const text = 'line one\nline two';
-    expect(caretAllows('up', text, 3, 3)).toBe(true);
-    expect(caretAllows('up', text, 12, 12)).toBe(false);
-    expect(caretAllows('down', text, 3, 3)).toBe(false);
-    expect(caretAllows('down', text, 12, 12)).toBe(true);
+    expect(caretAllows('up', text, 0, 0)).toBe(true);
+    // Still on the first line, but a long line can wrap, so Up must move the caret rather than replace the draft.
+    expect(caretAllows('up', text, 3, 3)).toBe(false);
+    expect(caretAllows('down', text, 12, 12)).toBe(false);
+    expect(caretAllows('down', text, text.length, text.length)).toBe(true);
     expect(caretAllows('up', text, 0, 4)).toBe(false);
     expect(caretAllows('up', '', 0, 0)).toBe(true);
+  });
+
+  it('does not remember very long messages', () => {
+    expect(remember(['a'], 'x'.repeat(ENTRY_LIMIT + 1))).toEqual(['a']);
   });
 });

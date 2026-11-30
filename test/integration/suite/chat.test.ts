@@ -159,6 +159,12 @@ describe('OWUI Agent chat (integration)', () => {
       const err = last('error');
       assert.equal(err.action, 'setApiKey');
       assert.match(err.text, /rejected/);
+      // The connection banner offers a new key too, although a key is stored.
+      await api.controller.refresh();
+      const conn = api.controller.viewState().connection;
+      assert.equal(conn.status, 'error');
+      assert.equal(conn.hasKey, true);
+      assert.equal(conn.keyRejected, true);
     } finally {
       await api.keys.set(KEY);
       await api.controller.refresh();

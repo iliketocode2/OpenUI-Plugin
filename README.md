@@ -106,7 +106,7 @@ Use the auto-accept modes only on repositories you trust: instructions hidden in
 
 - **One network destination.** All traffic passes through [one module](src/net/egress.ts) that refuses any other host and any redirect away from yours. A test fails if any other file imports a network module.
 - **Everything stays on your machine**: the API key in your OS keychain, history and file backups in VS Code's storage, memory and skills in `.owui/`.
-- **Allow-listing is narrow.** An allow-listed command like `npm test` runs without asking only in its plain form; add `&&`, a redirect, a pipe into a shell, or a flag that runs another program, and it asks again.
+- **Allow-listing is narrow.** An allow-listed command like `npm test` runs without asking only in its plain form and only in the workspace; add `&&`, a redirect, a pipe into a shell, or a flag that runs another program, or run it in the agent's scratchpad, and it asks again.
 - **The workspace is a boundary.** File tools ask before going outside it, links count as outside, and on Windows network paths are refused before Windows contacts the server.
 - **Trusted folders only.** The extension is off in Restricted Mode, because the agent runs commands and follows instructions from the repository.
 

@@ -360,6 +360,25 @@ describe('chat view page', () => {
     expect(values).toEqual(['third', 'second\nmessage', 'first message', 'first message', 'second\nmessage', 'third', 'my draft']);
   });
 
+  it('keeps a long wrapped draft when Up is pressed mid-line, and keeps the draft when a recalled message is edited', async () => {
+    await send({ type: 'state', state: viewState([{ id: 'u1', kind: 'user', text: 'sent before', ts: 1 }]) });
+    await page.click('#prompt');
+    const long = 'word '.repeat(80).trim();
+    await page.keyboard.type(long);
+    await page.keyboard.press('ArrowUp');
+    expect(await page.inputValue('#prompt')).toBe(long);
+
+    // From the start, Up recalls. Editing the recalled message keeps the long draft as the newest history entry.
+    await page.keyboard.press('Control+Home');
+    await page.keyboard.press('ArrowUp');
+    expect(await page.inputValue('#prompt')).toBe('sent before');
+    await page.keyboard.press('End');
+    await page.keyboard.type('!');
+    await page.keyboard.press('Control+Home');
+    await page.keyboard.press('ArrowUp');
+    expect(await page.inputValue('#prompt')).toBe(long);
+  });
+
   it('explains that the first reply is the slowest, and keeps later waits short', async () => {
     const waiting = (id: string): TranscriptItem => ({ id, kind: 'assistant', text: '', reasoning: '', ts: 1, streaming: true });
     await send({ type: 'state', state: viewState([waiting('a1')], true) });
@@ -367,6 +386,20 @@ describe('chat view page', () => {
     const done: TranscriptItem = { id: 'a1', kind: 'assistant', text: 'Hi.', reasoning: '', ts: 1, streaming: false };
     await send({ type: 'state', state: viewState([done, { id: 'u2', kind: 'user', text: 'next', ts: 2 }, waiting('a2')], true) });
     await expect.poll(() => page.locator('.pending').textContent()).toBe('Waiting for the model…');
+  });
+
+  it('offers to replace a rejected API key, and explains a connection with no models', async () => {
+    const rejected = viewState([]);
+    rejected.connection = { ...rejected.connection, status: 'error', hasKey: true, keyRejected: true, error: 'Open WebUI rejected the API key (HTTP 401).' };
+    await send({ type: 'state', state: rejected });
+    await page.getByRole('button', { name: 'Replace API key' }).click();
+    expect(await posted('setApiKey')).toHaveLength(1);
+
+    await send({ type: 'state', state: { ...viewState([]), models: [], selectedModel: undefined } });
+    await page.getByRole('button', { name: 'Refresh' }).click();
+    expect(await posted('refreshModels')).toHaveLength(1);
+    expect(await page.locator('.banner-warn').textContent()).toContain('your account has no models to use');
+    expect(await page.getAttribute('#prompt', 'placeholder')).toMatch(/No model to send to yet/);
   });
 
   it('copies a finished answer without its thinking, and offers no copy while it streams', async () => {

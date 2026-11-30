@@ -57,4 +57,16 @@ describe('permission policy', () => {
     const outsideCwd = decide({ mode: 'auto', allowlist: ['npm test'], access: { kind: 'command', command: 'npm test', cwd: p('outside', 'C:\\other'), background: false } });
     expect(outsideCwd.kind).toBe('ask');
   });
+
+  it('never auto-approves allow-listed commands in the scratchpad, where the agent writes without asking', () => {
+    const scratch = p('scratchpad', '<scratchpad>/p');
+    // The agent could have just written <scratchpad>/p/package.json with any "test" script, without approval.
+    expect(decide({ mode: 'ask', allowlist: [], access: { kind: 'write', paths: [p('scratchpad', '<scratchpad>/p/package.json')] } }).kind).toBe('allow');
+    for (const mode of ['ask', 'auto', 'review'] as const) {
+      const d = decide({ mode, allowlist: ['npm test', 'git status'], access: { kind: 'command', command: 'npm test', cwd: scratch, background: false } });
+      expect(d.kind, mode).toBe('ask');
+      expect(d.kind === 'ask' && d.request.warnings).toContainEqual(expect.stringMatching(/scratchpad.*allowlist does not apply/));
+      expect(d.kind === 'ask' && d.request.allowAlways, mode).toBeUndefined();
+    }
+  });
 });
