@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 — 2026-11-29
 
 - Ready for the VS Code Marketplace and Open VSX: the listing has the new icon, a Preview badge, keywords and a screenshot, and the install steps in the README, the extension's page and the setup guide start with the stores (the `.vsix` from GitHub Releases still works). Releases publish to both stores through trusted publishing once it is set up; see `docs/RELEASING.md`.
 - The extension's page says that VS Code itself checks the Marketplace for extension updates, and the setup guide has a troubleshooting section (missing server address, company certificate authorities, proxies).
