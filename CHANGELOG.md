@@ -10,6 +10,7 @@
 - Commands on Windows search PATH only (`NoDefaultCurrentDirectoryInExePath`), so an approved `git status` under cmd.exe cannot run a `git.bat` that the repository ships.
 - The extension is disabled in untrusted (Restricted Mode) and virtual workspaces, as declared in its manifest.
 - The step limit and the command and request timeouts can only be set in user settings, like the other agent settings, so a workspace cannot raise them.
+- New icon: a chat bubble with `>UI`, for Open WebUI. It is used in the activity bar, on the README logo and, as `media/icon.png`, on the Marketplace and Open VSX listings.
 
 ## 0.3.0 — 2026-11-28
 

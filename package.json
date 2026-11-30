@@ -4,6 +4,11 @@
   "description": "Autonomous coding agent that talks only to your self-hosted Open WebUI.",
   "version": "0.3.0",
   "publisher": "iliketocode2",
+  "icon": "media/icon.png",
+  "galleryBanner": {
+    "color": "#1f2a44",
+    "theme": "dark"
+  },
   "private": true,
   "license": "MIT",
   "repository": {

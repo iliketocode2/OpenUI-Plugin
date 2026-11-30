@@ -28,7 +28,7 @@ run('package', [bin('@vscode', 'vsce', 'vsce'), 'package', '--readme-path', read
 const listing = execFileSync(node, [bin('@vscode', 'vsce', 'vsce'), 'ls', '--readme-path', readme], { cwd: root, encoding: 'utf8' })
   .split(/\r?\n/)
   .filter(Boolean);
-const required = ['package.json', readme, 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'dist/extension.js', 'dist/webview/main.js', 'dist/webview/styles.css', 'media/icon.svg', 'examples/skills/dataviz/SKILL.md', 'examples/skills/dataviz/validate_palette.mjs', 'node_modules/playwright-core/package.json'];
+const required = ['package.json', readme, 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'dist/extension.js', 'dist/webview/main.js', 'dist/webview/styles.css', 'media/icon.svg', 'media/icon.png', 'examples/skills/dataviz/SKILL.md', 'examples/skills/dataviz/validate_palette.mjs', 'node_modules/playwright-core/package.json'];
 const missing = required.filter((f) => !listing.includes(f));
 const forbidden = listing.filter((f) => /\.map$|^src\/|^test\/|^webview\/src\/|^\.vscode|^out\/|\.vsix$|node_modules\/(?!playwright-core\/)/.test(f));
 const size = statSync(out).size;
