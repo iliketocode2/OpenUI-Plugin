@@ -50,7 +50,14 @@ describe('OWUI Agent chat (integration)', () => {
 
   beforeEach(() => {
     api.controller.newSession();
-    mock.requests.length = 0;
+    mock.reset();
+  });
+
+  afterEach(function () {
+    // A reply this test scripted but never used means the test did not do what it set up. Checked only after a test
+    // that passed: a failing test leaves replies by nature, and a failing hook would skip the rest of the suite.
+    // (beforeEach clears them, so they can never answer the next test either way.)
+    if (this.currentTest?.state === 'passed') assert.equal(mock.pending(), 0, 'the test left scripted replies unused');
   });
 
   it('opens in a workspace whose path contains spaces', () => {
@@ -71,7 +78,10 @@ describe('OWUI Agent chat (integration)', () => {
 
   it('renders the chat view without errors', async () => {
     await vscode.commands.executeCommand('workbench.view.extension.owuiAgent');
-    await new Promise((r) => setTimeout(r, 500));
+    // The page says it is ready once its script has run and rendered; a script error would leave it silent.
+    const ready = () => (api.provider as unknown as { ready: boolean }).ready;
+    for (let waited = 0; !ready() && waited < 15_000; waited += 50) await new Promise((r) => setTimeout(r, 50));
+    assert.equal(ready(), true, 'the chat view page did not finish loading');
   });
 
   it('streams a reply, keeps reasoning separate and never sends reasoning back', async () => {
@@ -264,6 +274,7 @@ describe('OWUI Agent chat (integration)', () => {
       assert.deepEqual(given, ['take me back']);
       await done;
       assert.equal(last('assistant').text, 'steered');
+      assert.equal(mock.pending(), 0, 'phase 1 left replies');
       assert.match(String(sentMessages(mock.chatRequests().length - 1).at(-1)!.content), /\/src\/a\.ts is the file$/);
 
       // During a /compact there is no run to queue for: the text comes back.
@@ -272,12 +283,15 @@ describe('OWUI Agent chat (integration)', () => {
       await waitUntil(() => api.controller.viewState().busy);
       await api.controller.send('sent while compacting');
       await compacting;
+      assert.equal(mock.pending(), 0, 'phase 2 left replies');
       assert.deepEqual(given, ['take me back', 'sent while compacting']);
 
       // New session while a message is queued: it comes back too.
       mock.enqueue({ kind: 'sse', chunks: sseChunks({ content: 'slow' }), headersDelayMs: 2000 });
+      const requestsBefore = mock.chatRequests().length;
       const slow = api.controller.send('slow one');
-      await waitUntil(() => api.controller.viewState().busy);
+      // Once the request has reached the server, so it uses the scripted reply (and none is left for the next test).
+      await waitUntil(() => mock.chatRequests().length > requestsBefore);
       await api.controller.send('do not lose me');
       api.controller.newSession();
       await slow;

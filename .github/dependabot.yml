@@ -6,3 +6,21 @@ updates:
     directory: /
     schedule:
       interval: monthly
+
+  # npm packages: playwright-core ships to users, so it gets security fixes like the rest. Development tools are
+  # grouped into one monthly pull request. Security updates come separately, as soon as GitHub knows of a problem, once
+  # "Dependabot security updates" is on in the repository's settings.
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 5
+    groups:
+      development:
+        dependency-type: development
+        update-types: [minor, patch]
+    ignore:
+      # These match the oldest VS Code and Node the extension supports (engines.vscode). Raised on purpose, with it.
+      - dependency-name: '@types/vscode'
+      - dependency-name: '@types/node'
+        update-types: [version-update:semver-major]

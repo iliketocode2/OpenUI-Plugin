@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { readFileSync, statSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -25,19 +26,50 @@ run('production build', [join(root, 'esbuild.mjs'), '--production']);
 const readme = 'docs/extension-page.md';
 run('package', [bin('@vscode', 'vsce', 'vsce'), 'package', '--readme-path', readme, '--out', out]);
 
-const listing = execFileSync(node, [bin('@vscode', 'vsce', 'vsce'), 'ls', '--readme-path', readme], { cwd: root, encoding: 'utf8' })
-  .split(/\r?\n/)
-  .filter(Boolean);
-const required = ['package.json', readme, 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'dist/extension.js', 'dist/webview/main.js', 'dist/webview/styles.css', 'media/icon.svg', 'media/icon.png', 'examples/skills/dataviz/SKILL.md', 'examples/skills/dataviz/validate_palette.mjs', 'node_modules/playwright-core/package.json'];
+// What is really in the .vsix: `vsce ls` does not apply .vscodeignore to dependencies the way packaging does, so it
+// listed files the package left out and missed ones it put in. yauzl comes with @vscode/vsce.
+const yauzl = createRequire(bin('@vscode', 'vsce', 'package.json'))('yauzl');
+// With OWUI_API_KEY set, each file's packaged content is read too, to check that the key is in none of them.
+const key = process.env.OWUI_API_KEY;
+const entries = await new Promise((ok, fail) =>
+  yauzl.open(out, { lazyEntries: true }, (e, zip) => {
+    if (e) return fail(e);
+    const names = [];
+    zip.on('error', fail);
+    zip.on('entry', (entry) => {
+      const item = { name: entry.fileName, size: entry.uncompressedSize, leaks: false };
+      names.push(item);
+      if (!key || entry.fileName.endsWith('/')) return zip.readEntry();
+      zip.openReadStream(entry, (err, stream) => {
+        if (err) return fail(err);
+        const chunks = [];
+        stream.on('data', (c) => chunks.push(c));
+        stream.on('error', fail);
+        stream.on('end', () => {
+          item.leaks = Buffer.concat(chunks).includes(Buffer.from(key));
+          zip.readEntry();
+        });
+      });
+    });
+    zip.on('end', () => ok(names));
+    zip.readEntry();
+  }),
+);
+// Inside the package, under extension/; vsce renames the readme, changelog and license.
+const listing = entries.filter((e) => e.name.startsWith('extension/')).map((e) => e.name.slice('extension/'.length));
+const required = ['package.json', 'readme.md', 'changelog.md', 'LICENSE.txt', 'THIRD_PARTY_NOTICES.md', 'dist/extension.js', 'dist/webview/main.js', 'dist/webview/styles.css', 'media/icon.svg', 'media/icon.png', 'examples/skills/dataviz/SKILL.md', 'examples/skills/dataviz/validate_palette.mjs', 'node_modules/playwright-core/package.json', 'node_modules/playwright-core/lib/coreBundle.js', 'node_modules/playwright-core/LICENSE', 'node_modules/playwright-core/NOTICE'];
 const missing = required.filter((f) => !listing.includes(f));
-const forbidden = listing.filter((f) => /\.map$|^src\/|^test\/|^webview\/src\/|^\.vscode|^out\/|\.vsix$|node_modules\/(?!playwright-core\/)/.test(f));
+// Source, tests, maps, and dependencies other than playwright-core; of that, the tools the browser tool never loads.
+const forbidden = listing.filter(
+  (f) => /\.map$|^src\/|^test\/|^webview\/src\/|^\.vscode|^out\/|\.vsix$|node_modules\/(?!playwright-core\/)|playwright-core\/(types|bin)\/|playwright-core\/lib\/(vite|tools|entry)\//.test(f),
+);
+const unpacked = entries.reduce((sum, e) => sum + e.size, 0);
 const size = statSync(out).size;
-process.stdout.write(`\n${out}\n${listing.length} files, ${(size / 1024 / 1024).toFixed(1)} MB\n`);
+process.stdout.write(`\n${out}\n${listing.length} files, ${(size / 1024 / 1024).toFixed(1)} MB (${(unpacked / 1024 / 1024).toFixed(1)} MB unpacked)\n`);
 if (missing.length) process.stderr.write(`Missing from the package: ${missing.join(', ')}\n`);
 if (forbidden.length) process.stderr.write(`Unexpected files in the package: ${forbidden.slice(0, 20).join(', ')}\n`);
-const key = process.env.OWUI_API_KEY;
 if (key) {
-  const leaked = listing.filter((f) => readFileSync(join(root, f)).includes(Buffer.from(key)));
+  const leaked = entries.filter((e) => e.leaks).map((e) => e.name);
   if (leaked.length) {
     process.stderr.write(`These packaged files contain the OWUI_API_KEY value: ${leaked.join(', ')}\n`);
     process.exit(1);

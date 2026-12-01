@@ -82,8 +82,18 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' && runner.os != 'Linux' }}
         run: npm run test:integration
       - name: Package
+        id: package
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run package
+      # The tests above ran the development build. This unpacks the .vsix, drives the installed Chrome with the packaged
+      # playwright-core and runs the integration tests against the unpacked extension, so a file the package leaves out
+      # fails here.
+      - name: Test the packaged extension (Linux)
+        if: ${{ !cancelled() && steps.package.outcome == 'success' && runner.os == 'Linux' }}
+        run: xvfb-run -a npm run test:vsix
+      - name: Test the packaged extension
+        if: ${{ !cancelled() && steps.package.outcome == 'success' && runner.os != 'Linux' }}
+        run: npm run test:vsix
       # The .vsix is the same on every platform; keep one, and only from a run where every check passed.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ success() && runner.os == 'Linux' }}

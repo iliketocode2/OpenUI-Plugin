@@ -75,6 +75,18 @@ describe('renderMarkdown with hostile model output', () => {
   });
 });
 
+describe('renderMarkdown speed', () => {
+  it('renders a long multi-line link reference definition quickly (markdown-it 15.0.3, GHSA-gfr2-rv44-r23c)', () => {
+    // markdown-it 15.0.0 to 15.0.2 took quadratic time on one link reference definition spread over many lines, so an
+    // answer containing one could freeze the chat view.
+    const definition = `[label]:\n/url\n"${'title line\n'.repeat(20_000)}"\n\nAfter.`;
+    const started = Date.now();
+    const html = renderMarkdown(definition);
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(html).toContain('After.');
+  });
+});
+
 describe('isWebLink', () => {
   it('lets only http and https links open', () => {
     for (const href of ['https://example.com/', 'http://localhost:3000/x?y=1', 'HTTPS://EXAMPLE.COM']) expect(isWebLink(href), href).toBe(true);

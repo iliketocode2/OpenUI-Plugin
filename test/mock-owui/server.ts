@@ -53,6 +53,12 @@ export class MockOwui {
     return this.replies.length;
   }
 
+  /** Forgets the requests seen and the replies not yet used, so one test's script can never answer the next test. */
+  reset(): void {
+    this.requests.length = 0;
+    this.replies.length = 0;
+  }
+
   chatRequests(): RecordedRequest[] {
     return this.requests.filter((r) => r.path === '/api/chat/completions');
   }
@@ -148,8 +154,10 @@ export class MockOwui {
   }
 }
 
+/** Unref'd: a scripted delay still waiting when a test ends (a reply the client stopped waiting for) must not keep
+ * the test process alive. */
 function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  return new Promise((resolve) => setTimeout(resolve, ms).unref());
 }
 
 let seq = 0;

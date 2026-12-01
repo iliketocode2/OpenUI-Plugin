@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **markdown-it 15.0.3**, which renders answers in the chat view. 15.0.2 took quadratic time on a long link reference definition spread over many lines ([GHSA-gfr2-rv44-r23c](https://github.com/advisories/GHSA-gfr2-rv44-r23c)), so an answer containing one could freeze the chat view.
+- **A smaller download: 1.65 MB instead of 3.3 MB.** The package included Playwright's recorder, trace viewer, report and dashboard apps, command-line tools and type definitions, none of which the browser tool uses, because a line in the package's ignore file re-included them.
+- For maintainers:
+  - CI also tests the packaged `.vsix`. It drives Chrome with the packaged Playwright and runs the integration tests against the unpacked extension.
+  - The store jobs publish with the `vsce` and `ovsx` locked in `package-lock.json` instead of downloading them.
+  - Dependabot watches npm packages.
+  - RELEASING.md describes the release pull request, then the tag.
+  - The integration tests no longer share scripted replies between tests, and wait for results instead of for fixed times.
+
 - **Copy and Insert at cursor on code blocks.** Every complete code block in a finished answer has both buttons. **Insert at cursor** puts the code at the cursor of the file you were last editing, replacing what's selected there, and Undo takes it out. It only changes files and new untitled documents, never the Output panel, a diff or another editor that happens to be visible.
 - **The chat keeps what you were doing when you switch away.** VS Code reloads the chat view each time it's shown again. Before, a half-answered question, a reason being typed for **Deny with feedback**, an edited value in an approval, and the cards you expanded or collapsed were lost. They're now kept until the question or approval is settled.
 - **No keyboard focus on Allow after the view is shown again.** An approval that was already open got the keyboard focus when the view reloaded, so one Enter or Space approved an action you hadn't read again. Only a request that arrives while you're looking takes the focus, and only if nothing else has it.

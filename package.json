@@ -327,6 +327,7 @@
     "check": "npm run typecheck && npm run lint && npm test && npm run test:browser && npm run test:integration",
     "smoke:live": "node scripts/smoke-live.mjs",
     "package": "node scripts/package-vsix.mjs",
+    "test:vsix": "node scripts/test-vsix.mjs",
     "notices": "node scripts/third-party-notices.mjs",
     "smoke:agent": "node scripts/live-agent.mjs",
     "bench:agent": "node scripts/bench-agent.mjs",
@@ -335,7 +336,7 @@
   "dependencies": {
     "diff": "9.0.0",
     "highlight.js": "11.12.0",
-    "markdown-it": "15.0.2",
+    "markdown-it": "15.0.3",
     "playwright-core": "1.63.0",
     "preact": "10.29.8"
   },
@@ -348,6 +349,7 @@
     "esbuild": "0.28.2",
     "eslint": "10.11.0",
     "mocha": "11.8.0",
+    "ovsx": "1.4.0",
     "typescript": "6.0.3",
     "typescript-eslint": "8.70.1",
     "vitest": "5.0.2"
