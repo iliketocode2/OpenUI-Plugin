@@ -28,6 +28,8 @@ export interface ChatHandlers {
   /** Called once per attempt, when the first streamed event (or the whole non-streamed body) arrives. For a local
    * model this marks the end of reading the prompt, including any model load. */
   onFirstEvent?: () => void;
+  /** Called as tool calls stream in: the newest call's name and the argument characters written so far. */
+  onToolProgress?: (progress: { name: string; chars: number }) => void;
   /** Overrides the configured retry count for this request. */
   maxRetries?: number;
 }
@@ -65,6 +67,7 @@ export class OwuiClient {
             handlers.onDelta?.(d);
           },
           handlers.onFirstEvent,
+          handlers.onToolProgress,
         );
       } catch (e) {
         if (signal?.aborted) throw abortError();
@@ -95,6 +98,7 @@ export class OwuiClient {
     signal: AbortSignal | undefined,
     onDelta: (d: StreamDelta) => void,
     onFirstEvent: (() => void) | undefined,
+    onToolProgress?: (progress: { name: string; chars: number }) => void,
   ): Promise<AssistantTurn> {
     const controller = new AbortController();
     const onOuterAbort = () => controller.abort(abortError());
@@ -152,6 +156,7 @@ export class OwuiClient {
       const text = new TextDecoder();
       const reader = res.body.getReader();
       let done = false;
+      let toolChars = -1;
       while (!done) {
         const r = await reader.read();
         if (r.done) break;
@@ -163,6 +168,11 @@ export class OwuiClient {
         arm();
         for (const ev of events) {
           if (this.handleEvent(ev.data, assembler, onDelta)) done = true;
+        }
+        const tools = assembler.toolProgress();
+        if (tools && tools.chars !== toolChars) {
+          toolChars = tools.chars;
+          onToolProgress?.(tools);
         }
       }
       if (done) await reader.cancel().catch(() => undefined);

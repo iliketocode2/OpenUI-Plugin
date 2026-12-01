@@ -583,6 +583,7 @@ export class AgentController implements vscode.Disposable {
       sovereignty: sovereignty(selected),
       noticeAcknowledged: this.deps.globalState.get<boolean>(STATE_NOTICE, false),
       web: this.currentWebStatus(),
+      now: Date.now(),
     };
     if (selected) state.selectedModel = selected.id;
     // Only for the selected model: after switching away, a warm-up still running for the old one is not this model's.

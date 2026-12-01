@@ -759,13 +759,15 @@ export class AgentSession {
       ctx.warnOnce(`near:${this.id}`, `The conversation is using about ${Math.round(verdict.fraction * 100)}% of the usable context window. Consider starting a new session soon.`);
     }
 
-    const item: AssistantItem = { id: randomUUID(), kind: 'assistant', text: '', reasoning: '', ts: Date.now(), streaming: true };
+    // promptTokens shows what the model reads before it can answer: on a CPU that wait, not the answer, takes longest.
+    const item: AssistantItem = { id: randomUUID(), kind: 'assistant', text: '', reasoning: '', ts: Date.now(), streaming: true, promptTokens: estimate };
     this.transcript.push(item);
     this.events.changed();
 
     let turn: AssistantTurn;
     const started = Date.now();
     let firstAt: number | undefined;
+    let lastToolUpdate = 0;
     try {
       turn = await this.env.client.chat(
         {
@@ -792,10 +794,25 @@ export class AgentSession {
           },
           onRetry: (info) => {
             firstAt = undefined;
+            delete item.firstAt;
+            delete item.toolName;
+            delete item.toolChars;
             this.onRetry(item, info);
+          },
+          onToolProgress: ({ name, chars }) => {
+            item.toolName = name;
+            item.toolChars = chars;
+            // Tool calls stream no text to the view, so refresh it now and then to show how far the call has got.
+            if (Date.now() - lastToolUpdate >= 1000) {
+              lastToolUpdate = Date.now();
+              this.events.changed();
+            }
           },
           onFirstEvent: () => {
             firstAt = Date.now();
+            // The view switches from "waiting for the model" to its live progress.
+            item.firstAt = firstAt;
+            this.events.changed();
           },
         },
         signal,
@@ -804,6 +821,7 @@ export class AgentSession {
       this.runStats.turns++;
       this.runStats.modelMs += Date.now() - started;
       item.streaming = false;
+      item.endedAt = Date.now();
       if (isAbortError(e) || signal.aborted) {
         item.stopped = true;
         if (item.text.trim()) this.wire.push({ role: 'assistant', content: stripThinkTags(item.text) });
@@ -853,6 +871,8 @@ export class AgentSession {
     item.text = item.text.trim() ? item.text : '';
     if (!item.text && !item.reasoning) this.removeItem(item);
     const ended = Date.now();
+    item.endedAt = ended;
+    if (turn.usage?.completionTokens) item.outputTokens = turn.usage.completionTokens;
     this.runStats.turns++;
     this.runStats.modelMs += ended - started;
     log.info(

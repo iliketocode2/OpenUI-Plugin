@@ -5,6 +5,7 @@ import { SOVEREIGNTY_NOTICE } from '../../src/shared/notice';
 import type { AgentMode, HistoryEntry, QueuedMessage, ToWebview, TranscriptItem, ViewState } from '../../src/shared/protocol';
 import { post, vscode } from './api';
 import { renderMarkdown } from './markdown';
+import { clock, extensionNow, replyProgress, setExtensionClock } from './progress';
 import { HistoryPanel } from './History';
 import { ReviewCard, RewindControl } from './Review';
 import { SummaryCard } from './Summary';
@@ -35,6 +36,8 @@ function App() {
     return () => window.removeEventListener('message', onMessage);
   }, []);
 
+  // Times in the state come from the extension's clock, which can differ from this view's (see progress.ts).
+  setExtensionClock(state?.now);
   const busy = state?.busy ?? false;
   const prevBusy = useRef(busy);
   const busyRef = useRef(busy);
@@ -112,7 +115,7 @@ function App() {
           onClose={closeHistory}
         />
       ) : (
-        <Transcript items={state.transcript} busy={busy} planReady={planReady(state)} />
+        <Transcript items={state.transcript} busy={busy} planReady={planReady(state)} warming={state.warmUp?.status === 'warming'} />
       )}
       <TodoPanel todos={state.todos} stale={!!state.todosStale && !busy} />
       <Composer
@@ -219,16 +222,11 @@ function WebBadge({ web }: { web: ViewState['web'] }) {
   );
 }
 
-function clock(ms: number): string {
-  const s = Math.max(0, Math.floor(ms / 1000));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-}
-
 function WarmUpChip({ warm, model }: { warm: NonNullable<ViewState['warmUp']>; model: string }) {
-  const [now, setNow] = useState(() => Date.now());
+  const [now, setNow] = useState(() => extensionNow());
   useEffect(() => {
     if (warm.status !== 'warming') return undefined;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
+    const timer = setInterval(() => setNow(extensionNow()), 1000);
     return () => clearInterval(timer);
   }, [warm.status, warm.startedAt]);
   if (warm.status === 'failed') {
@@ -347,10 +345,9 @@ function planReady(state: ViewState): boolean {
   return last?.kind === 'assistant' && !last.streaming && !last.stopped && !!last.text.trim();
 }
 
-function Transcript({ items, busy, planReady }: { items: TranscriptItem[]; busy: boolean; planReady: boolean }) {
+function Transcript({ items, busy, planReady, warming }: { items: TranscriptItem[]; busy: boolean; planReady: boolean; warming: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
-  const firstReplyId = items.find((t) => t.kind === 'assistant')?.id;
   const onScroll = () => {
     const el = ref.current;
     if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
@@ -371,7 +368,7 @@ function Transcript({ items, busy, planReady }: { items: TranscriptItem[]; busy:
     <main class="transcript" ref={ref} onScroll={onScroll} onClick={onClick} aria-label="Conversation" tabIndex={0}>
       {!items.length && <p class="empty">Ask a question to start.</p>}
       {items.map((item) => (
-        <Item key={item.id} item={item} busy={busy} firstReply={item.id === firstReplyId} />
+        <Item key={item.id} item={item} busy={busy} warming={warming} />
       ))}
       {planReady && (
         <div class="plan-actions">
@@ -389,7 +386,7 @@ function time(ts: number): string {
   return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
-function Item({ item, busy, firstReply }: { item: TranscriptItem; busy: boolean; firstReply: boolean }) {
+function Item({ item, busy, warming }: { item: TranscriptItem; busy: boolean; warming: boolean }) {
   switch (item.kind) {
     case 'user':
       return (
@@ -403,7 +400,7 @@ function Item({ item, busy, firstReply }: { item: TranscriptItem; busy: boolean;
         </article>
       );
     case 'assistant':
-      return <AssistantItem item={item} firstReply={firstReply} />;
+      return <AssistantItem item={item} warming={warming} />;
     case 'tool':
       return <ToolCard item={item} />;
     case 'question':
@@ -463,27 +460,49 @@ function Item({ item, busy, firstReply }: { item: TranscriptItem; busy: boolean;
   }
 }
 
-function AssistantItem({ item, firstReply }: { item: Extract<TranscriptItem, { kind: 'assistant' }>; firstReply: boolean }) {
+function AssistantItem({ item, warming }: { item: Extract<TranscriptItem, { kind: 'assistant' }>; warming: boolean }) {
   const html = useMemo(() => renderMarkdown(item.text), [item.text]);
   const thinking = item.streaming && !item.text;
+  // A once-a-second tick while the reply streams, for the clock and the rate.
+  const [now, setNow] = useState(() => extensionNow());
+  useEffect(() => {
+    if (!item.streaming) return undefined;
+    setNow(extensionNow());
+    const timer = setInterval(() => setNow(extensionNow()), 1000);
+    return () => clearInterval(timer);
+  }, [item.streaming]);
+  const progress = replyProgress(item, item.streaming ? Math.max(now, extensionNow()) : now, warming);
   return (
     <article class="msg msg-assistant" aria-label="Assistant" aria-busy={item.streaming}>
       <div class="msg-head">
         <span class="who">Assistant</span>
         <time>{time(item.ts)}</time>
         {item.stopped && <span class="tag">Stopped</span>}
+        {!item.streaming && progress && (
+          <span class="reply-stats" title={progress.detail}>
+            {progress.label}
+            {progress.rate && ` · ${progress.rate}`}
+            <span class="sr-only">. {progress.detail}</span>
+          </span>
+        )}
         {!item.streaming && item.text.trim() && <CopyButton text={item.text} />}
       </div>
       {item.reasoning && (
         <details class="reasoning">
-          <summary>{thinking ? 'Thinking…' : `Reasoning (${formatTokens(Math.round(item.reasoning.length / 4))} tokens approx.)`}</summary>
+          <summary>{thinking ? 'Reasoning' : `Reasoning (${formatTokens(Math.round(item.reasoning.length / 4))} tokens approx.)`}</summary>
           <div class="reasoning-body plain">{item.reasoning}</div>
         </details>
       )}
-      {thinking && !item.reasoning && (
-        <div class="pending">
-          {/* The server loads the model and reads the agent's instructions before the first reply, so it is the slowest. */}
-          {firstReply ? 'Waiting for the model… The first reply always takes the longest while the server loads it.' : 'Waiting for the model…'}
+      {item.streaming && progress && (
+        <div class="pending reply-progress" title={progress.detail}>
+          <span class="spinner" aria-hidden="true" />
+          {/* Announced when the phase changes (waiting, thinking, writing); the ticking numbers are not. */}
+          <span role="status">{progress.label}…</span>
+          {/* The ticking numbers are for sight; screen readers get the stable label. */}
+          <span class="reply-clock" aria-hidden="true">
+            {progress.clock}
+            {progress.rate && ` · ${progress.rate}`}
+          </span>
         </div>
       )}
       {item.text && <div class="msg-body markdown" dangerouslySetInnerHTML={{ __html: html }} />}

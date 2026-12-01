@@ -388,13 +388,34 @@ describe('chat view page', () => {
     expect(await page.inputValue('#prompt')).toBe(long);
   });
 
-  it('explains that the first reply is the slowest, and keeps later waits short', async () => {
-    const waiting = (id: string): TranscriptItem => ({ id, kind: 'assistant', text: '', reasoning: '', ts: 1, streaming: true });
-    await send({ type: 'state', state: viewState([waiting('a1')], true) });
-    await expect.poll(() => page.locator('.pending').textContent()).toBe('Waiting for the model… The first reply always takes the longest while the server loads it.');
-    const done: TranscriptItem = { id: 'a1', kind: 'assistant', text: 'Hi.', reasoning: '', ts: 1, streaming: false };
-    await send({ type: 'state', state: viewState([done, { id: 'u2', kind: 'user', text: 'next', ts: 2 }, waiting('a2')], true) });
-    await expect.poll(() => page.locator('.pending').textContent()).toBe('Waiting for the model…');
+  it('shows what a reply waits for with a ticking clock, then the rate, then how it went', async () => {
+    const started = Date.now() - 65_000;
+    const reply = (over: object): TranscriptItem => ({ id: 'a1', kind: 'assistant', text: '', reasoning: '', ts: started, streaming: true, promptTokens: 6200, ...over });
+    await send({ type: 'state', state: viewState([reply({})], true) });
+    const progress = page.locator('.reply-progress');
+    await expect.poll(() => progress.textContent()).toMatch(/^Waiting for the model \(request: about 6\.2k tokens\)…1:0[5-9]$/);
+    // The clock ticks.
+    const first = await page.locator('.reply-clock').textContent();
+    await expect.poll(() => page.locator('.reply-clock').textContent(), { timeout: 3000 }).not.toBe(first);
+    // While the warm-up still loads the model, that is what it waits for.
+    await send({ type: 'state', state: { ...viewState([reply({})], true), warmUp: { status: 'warming', modelId: 'm', startedAt: started } } });
+    await expect.poll(() => progress.textContent()).toMatch(/^Waiting for the warm-up to finish…/);
+    // Answering: thinking, then writing, with an estimated rate.
+    await send({ type: 'state', state: viewState([reply({ firstAt: Date.now() - 10_000, reasoning: 'x'.repeat(400) })], true) });
+    await expect.poll(() => progress.textContent()).toMatch(/^Thinking…\d:\d\d · ~\d+\.\d tok\/s$/);
+    await send({ type: 'state', state: viewState([reply({ firstAt: Date.now() - 10_000, text: 'Hello there' })], true) });
+    await expect.poll(() => progress.textContent()).toMatch(/^Writing…/);
+    // A tool call streams no text; the line says what is being written, and the rate counts it.
+    await send({ type: 'state', state: viewState([reply({ firstAt: Date.now() - 10_000, toolName: 'write_file', toolChars: 4000 })], true) });
+    await expect.poll(() => progress.textContent()).toMatch(/^Writing a write_file call…\d:\d\d · ~\d+\.\d tok\/s$/);
+    // The phase is announced; the ticking numbers are not.
+    expect(await page.locator('.reply-progress [role="status"]').textContent()).toBe('Writing a write_file call…');
+    expect(await page.locator('.reply-clock').getAttribute('aria-hidden')).toBe('true');
+    // Finished: the time and the server-counted rate in the header, the details on hover and for screen readers.
+    await send({ type: 'state', state: viewState([reply({ streaming: false, text: 'Done.', firstAt: started + 12_000, endedAt: started + 41_000, outputTokens: 290 })]) });
+    await expect.poll(() => page.locator('.reply-stats').textContent()).toBe('41.0s · 10.0 tok/s. Took 41.0s, first response after 12.0s, 290 tokens at 10.0 tok/s.');
+    expect(await page.locator('.reply-stats').getAttribute('title')).toBe('Took 41.0s, first response after 12.0s, 290 tokens at 10.0 tok/s.');
+    expect(await progress.count()).toBe(0);
   });
 
   it('keeps the draft when text is added from the editor or a recalled message is resent', async () => {

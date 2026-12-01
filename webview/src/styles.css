@@ -1154,3 +1154,22 @@ button.context:hover:not(:disabled) {
   font-size: 0.85em;
   color: var(--vscode-descriptionForeground);
 }
+
+/* Live progress of a model reply: what it is doing, a ticking clock and the generation rate. */
+.reply-progress {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.reply-clock,
+.reply-stats {
+  font-variant-numeric: tabular-nums;
+  font-style: normal;
+  color: var(--vscode-descriptionForeground);
+}
+
+.reply-stats {
+  font-size: 0.85em;
+}

@@ -102,6 +102,16 @@ describe('StreamAssembler with synthetic streams', () => {
     }
   });
 
+  it('reports how far tool calls have been written, which stream no text', () => {
+    const a = new StreamAssembler();
+    expect(a.toolProgress()).toBeUndefined();
+    a.pushChunk({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'c1', function: { name: 'write_file', arguments: '{"path":"a.ts",' } }] } }] });
+    expect(a.toolProgress()).toEqual({ name: 'write_file', chars: 15 });
+    a.pushChunk({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: '"content":"x"}' } }] } }] });
+    a.pushChunk({ choices: [{ index: 0, delta: { tool_calls: [{ index: 1, id: 'c2', function: { name: 'run_command', arguments: '{}' } }] } }] });
+    expect(a.toolProgress()).toEqual({ name: 'run_command', chars: 31 });
+  });
+
   it('keeps tool calls apart when a server numbers every call 0', () => {
     const a = new StreamAssembler();
     a.pushChunk({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'c1', function: { name: 'read_file', arguments: '{"path":' } }] } }] });

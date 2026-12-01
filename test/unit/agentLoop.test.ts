@@ -668,3 +668,67 @@ describe('steering: what the review found', () => {
     expect(String(body(2).messages.at(-1)!.content)).toMatch(/try this instead$/);
   });
 });
+
+describe('live progress of model replies', () => {
+  it('records when the request went out, when the first response came and ended, and the tokens involved', async () => {
+    const t = await harness();
+    mock.enqueue({ kind: 'sse', chunks: sseChunks({ content: 'Here you go.', usage: { prompt_tokens: 4000, completion_tokens: 42 } }), headersDelayMs: 200 }, say('no usage this time'));
+    await t.session.send('hello', t.ctx);
+    const [first] = t.session.transcript.filter((i) => i.kind === 'assistant');
+    if (first?.kind !== 'assistant') throw new Error('no reply');
+    expect(first.promptTokens).toBeGreaterThan(1000);
+    expect(first.firstAt! - first.ts).toBeGreaterThanOrEqual(150);
+    expect(first.endedAt!).toBeGreaterThanOrEqual(first.firstAt!);
+    expect(first.outputTokens).toBe(42);
+    await t.session.send('again', t.ctx);
+    const second = t.session.transcript.filter((i) => i.kind === 'assistant').at(-1)!;
+    // Without usage the view estimates the rate from the text.
+    expect(second.kind === 'assistant' && second.outputTokens).toBeUndefined();
+    expect(second.kind === 'assistant' && second.endedAt).toBeTruthy();
+  });
+});
+
+describe('live progress: what the review found', () => {
+  it('records tool-call progress while the model writes a call, and clears it on a retry', async () => {
+    const t = await harness({ mode: 'auto' });
+    const seen: { name?: string; chars?: number }[] = [];
+    const watch = setInterval(() => {
+      const a = t.session.transcript.find((i) => i.kind === 'assistant' && i.streaming);
+      if (a?.kind === 'assistant' && a.toolChars) seen.push({ name: a.toolName, chars: a.toolChars });
+    }, 5);
+    try {
+      // The call arrives in pieces, slowly, as a long write_file would.
+      mock.enqueue(
+        { kind: 'sse', chunks: sseChunks({ content: '', toolCalls: [{ name: 'write_file', arguments: { path: 'a.txt', content: 'x'.repeat(2000) } }], pieces: 8 }), delayMs: 40 },
+        say('written'),
+      );
+      await t.session.send('write a long file', t.ctx);
+    } finally {
+      clearInterval(watch);
+    }
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen[0]!.name).toBe('write_file');
+  });
+
+  it('times a reply from its successful attempt, and ends a stopped one', async () => {
+    const t = await harness({ maxRetries: 1 });
+    mock.enqueue({ kind: 'sse', chunks: sseChunks({ content: 'partial partial partial', pieces: 3 }), dropAfter: 2, delayMs: 20 }, { kind: 'sse', chunks: sseChunks({ content: 'recovered' }), headersDelayMs: 100 });
+    await t.session.send('flaky', t.ctx);
+    const a = t.session.transcript.find((i) => i.kind === 'assistant');
+    if (a?.kind !== 'assistant') throw new Error('no reply');
+    expect(a.text).toBe('recovered');
+    // The first response of the attempt that succeeded, not of the dropped one.
+    expect(a.firstAt! - a.ts).toBeGreaterThanOrEqual(100);
+
+    mock.enqueue({ kind: 'sse', chunks: sseChunks({ content: 'slow' }), headersDelayMs: 2000 });
+    const running = t.session.send('slow', t.ctx);
+    await new Promise((r) => setTimeout(r, 100));
+    t.session.stop();
+    await running;
+    const stopped = t.session.transcript.filter((i) => i.kind === 'assistant').at(-1);
+    // A stopped reply stays, marked stopped, with its end time.
+    expect(stopped).toMatchObject({ stopped: true, streaming: false });
+    expect(stopped?.kind === 'assistant' && stopped.endedAt! >= stopped.ts).toBe(true);
+    expect(stopped?.kind === 'assistant' && stopped.firstAt).toBeUndefined();
+  });
+});

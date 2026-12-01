@@ -163,6 +163,19 @@ export class StreamAssembler {
     return fresh;
   }
 
+  /** How far the model has written its tool calls: the newest call's name and all their argument characters so far.
+   * Tool calls stream no content or reasoning, so without this a long write_file looks like nothing is happening. */
+  toolProgress(): { name: string; chars: number } | undefined {
+    if (!this.calls.size) return undefined;
+    let chars = 0;
+    let name = '';
+    for (const [, c] of [...this.calls.entries()].sort((a, b) => a[0] - b[0])) {
+      chars += c.arguments.length;
+      if (c.name) name = c.name;
+    }
+    return { name, chars };
+  }
+
   private toolCalls(): AssembledToolCall[] {
     return [...this.calls.entries()]
       .sort((a, b) => a[0] - b[0])
