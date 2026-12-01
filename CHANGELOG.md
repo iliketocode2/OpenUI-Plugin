@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Playwright 1.65.1** drives the browser tool (it was 1.63.0). The browser still gets every Chrome feature Playwright 1.65 turns off, along with the extension's own privacy list.
+
 ## 0.7.0 — 2026-12-01
 
 - **Steer the agent while it works.** Send a message while it's busy and it no longer waits for the run to end, nor needs **Stop**. It's queued above the message box, where **Edit** takes it back and **Remove** drops it, and it reaches the agent before its next step, with a note telling the agent it was sent while it worked. Several queued messages go in together. The message starts a new request with its own **Rewind** and run summary, and the step limit starts again. If an approval or question is open, the message waits until you answer it. In **Auto-accept with review**, the review at the end covers the whole run, including changes made before your message. If the run stops or fails first, or you start a new session, the text goes back into the message box, and so does a message sent while `/compact` runs. `/compact` and `/plan` still need the agent to be idle; other text starting with `/` is sent as a message. Queued messages aren't saved with the session: if VS Code closes before they're delivered, they're lost (Up still recalls them).
