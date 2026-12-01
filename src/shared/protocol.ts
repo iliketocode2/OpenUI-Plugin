@@ -73,7 +73,15 @@ export interface TodoItem {
 }
 
 export type TranscriptItem =
-  | { id: string; kind: 'user'; text: string; ts: number; checkpoint?: string }
+  | {
+      id: string;
+      kind: 'user';
+      text: string;
+      ts: number;
+      checkpoint?: string;
+      /** Sent while the agent worked (a steering message): it continues the request before it rather than starting one. */
+      steering?: boolean;
+    }
   | {
       id: string;
       kind: 'assistant';
@@ -134,6 +142,9 @@ export interface ReviewFile {
   action: 'modified' | 'added';
   decision?: 'kept' | 'reverted';
   diffId?: string;
+  /** The hash of what the agent had last written to the file when it was offered for review (null: it deleted the
+   * file). A later write by the agent is offered again; reviews saved before 0.7.1 have none. */
+  written?: string | null;
 }
 
 export interface ConnectionView {

@@ -82,30 +82,47 @@ export const browserTool: Tool<BrowserArgs> = {
         const b = ctx.browser();
         // Pages (top level or framed) from local origins not allowed yet are not loaded at all.
         b.allowedOrigins = approved;
-        const result = await act(b);
-        // A redirect is followed without the browser's request check, and a page can move while an action waits for
-        // its selector. Whatever the page is now, the agent only gets results from an allowed origin.
-        const now = originOf(b.currentUrl() ?? '');
-        if (now && !approved.has(now)) {
-          await b.leave();
-          ctx.update({ title: `Browser: the page moved to ${now} (not allowed)` });
-          return fail(
-            `The page moved to ${now}, which the user has not allowed the browser tool to use, so it was closed and the result of ${args.action} was discarded. If you need it, navigate to ${now} (the user will be asked), then repeat what you were doing.`,
-          );
+        // A failed action is checked too: Playwright's error (a timeout's call log) can quote the element it found.
+        let result: ToolResult | undefined;
+        let error: unknown;
+        try {
+          result = await act(b);
+        } catch (e) {
+          error = e;
         }
-        // The same when a frame inside the page (or the page itself, through a redirect) showed such an origin, during
-        // this action or before it: its pixels and console output would be in this result.
-        const loaded = b.unallowedLoads?.().find((o) => !approved.has(o));
-        if (loaded) {
-          await b.leave();
-          ctx.update({ title: `Browser: the page loaded ${loaded} (not allowed)` });
-          return fail(
-            `The page loaded ${loaded} (in a frame or through a redirect), which the user has not allowed the browser tool to use, so the page was closed and the result of ${args.action} was discarded. If you need it, navigate to ${loaded} first (the user will be asked), then open the page again.`,
-          );
-        }
-        return result;
+        const discarded = await disallowed(b);
+        if (discarded) return discarded;
+        if (error !== undefined) throw error;
+        return result!;
       },
     };
+
+    /** Closes the page and says why when it shows an origin the user hasn't allowed; the action's result is dropped. */
+    async function disallowed(b: BrowserSession): Promise<ToolResult | undefined> {
+      // A closed browser shows nothing.
+      if (args.action === 'close') return undefined;
+      // A redirect is followed without the browser's request check, and a page can move while an action waits for
+      // its selector. Whatever the page is now, the agent only gets results from an allowed origin.
+      const now = originOf(b.currentUrl() ?? '');
+      if (now && !approved.has(now)) {
+        await b.leave();
+        ctx.update({ title: `Browser: the page moved to ${now} (not allowed)` });
+        return fail(
+          `The page moved to ${now}, which the user has not allowed the browser tool to use, so it was closed and the result of ${args.action} was discarded. If you need it, navigate to ${now} (the user will be asked), then repeat what you were doing.`,
+        );
+      }
+      // The same when a frame inside the page (or the page itself, through a redirect) showed such an origin, during
+      // this action or before it: its pixels and console output would be in this result.
+      const loaded = b.unallowedLoads?.().find((o) => !approved.has(o));
+      if (loaded) {
+        await b.leave();
+        ctx.update({ title: `Browser: the page loaded ${loaded} (not allowed)` });
+        return fail(
+          `The page loaded ${loaded} (in a frame or through a redirect), which the user has not allowed the browser tool to use, so the page was closed and the result of ${args.action} was discarded. If you need it, navigate to ${loaded} first (the user will be asked), then open the page again.`,
+        );
+      }
+      return undefined;
+    }
 
     async function act(b: BrowserSession) {
       switch (args.action) {

@@ -116,11 +116,14 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
   shutdown = async () => {
     // Processes the agent started (dev servers, and what commands left running) would outlive VS Code and keep their
     // ports, so stop them too. Bounded: VS Code gives deactivate only a few seconds.
-    // The session is saved first, so stopping its run cannot change what is saved.
-    await controller.flush();
+    // flush() takes the session's record before its first await (saveNow copies it), so stopping the run right after
+    // cannot change what is saved, and the save and the stop run side by side. Found in the 0.7.0 review: the stop
+    // used to wait for the save and then got 4 s, too little on Windows for the process snapshot (about 2 s, more on a
+    // busy machine), so what the agent's commands left running survived VS Code closing.
+    const saved = controller.flush().catch(() => undefined);
+    const stopped = controller.currentSession.dispose().catch(() => undefined);
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const stopped = Promise.race([controller.currentSession.dispose().catch(() => undefined), new Promise((r) => (timer = setTimeout(r, 4000)))]);
-    await Promise.all([globalState.flush(), workspaceState.flush(), stopped]);
+    await Promise.race([Promise.all([saved, stopped, globalState.flush(), workspaceState.flush()]), new Promise((r) => (timer = setTimeout(r, 4500)))]);
     clearTimeout(timer);
   };
   void controller.pruneOrphanBackups();

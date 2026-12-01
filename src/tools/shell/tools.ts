@@ -208,7 +208,8 @@ interface ProcessArgs {
 export const processTool: Tool<ProcessArgs> = {
   name: 'process',
   category: 'read',
-  description: 'Manage background processes from start_process: "output" returns new output (all=true for everything buffered), "stop" stops one and its children, "list" lists them.',
+  description:
+    'Manage background processes: those from start_process (p1, p2, …), and run_command calls that left a process running in the background (run1, run2, …), listed until it exits. "output" returns new output (all=true for everything buffered), "stop" stops one and its children, "list" lists them.',
   parameters: {
     type: 'object',
     properties: { action: { type: 'string', enum: ['output', 'stop', 'list'] }, id: { type: 'string' }, all: { type: 'boolean' } },
@@ -232,7 +233,14 @@ export const processTool: Tool<ProcessArgs> = {
         const p = ctx.processes.get(args.id);
         if (!p) return fail(`No process with id ${args.id}. Use action "list".`);
         if (args.action === 'stop') {
-          await ctx.processes.stop(args.id);
+          const stopped = await ctx.processes.stop(args.id);
+          if (!stopped) {
+            // Found in the 0.7.0 review: "Stopped" was reported although the process was still running and listed.
+            ctx.update({ title: `Could not stop ${p.id} (${p.description || p.command})` });
+            return fail(
+              `Process ${p.id} is still running${p.exitCode === undefined ? '' : ': its shell exited, but a process it left in the background could not be found to stop it (on Windows, one whose own parent has exited too)'}. It stays listed. Tell the user, who can close it themselves (for example, find the process that holds its port).`,
+            );
+          }
           ctx.update({ title: `Stopped ${p.id} (${p.description || p.command})` });
           return ok(`Stopped process ${p.id}.`);
         }

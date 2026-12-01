@@ -1,5 +1,7 @@
+import { execFile } from 'node:child_process';
+import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { parseSnapshot, treeMembers, type ProcessRow } from '../../src/tools/shell/processTree';
+import { SNAPSHOT_SCRIPT, parseSnapshot, treeMembers, type ProcessRow } from '../../src/tools/shell/processTree';
 
 const T = 1_000_000;
 const row = (pid: number, ppid: number, created: number): ProcessRow => ({ pid, ppid, created });
@@ -75,11 +77,30 @@ describe('treeMembers', () => {
 });
 
 describe('parseSnapshot', () => {
-  it('reads "pid ppid created" lines and marks unknown creation times', () => {
-    expect(parseSnapshot('4 0 x\r\n1234 4 1764500000000\r\n\r\nWARNING: noise\n5678 1234 1764500000123\n')).toEqual([
+  it('reads "pid ppid created" lines, with Windows file times, and marks unknown creation times', () => {
+    // 1764500000000 ms after 1970 is 134089736000000000 in 100-ns intervals after 1601.
+    expect(parseSnapshot('4 0 x\r\n1234 4 134089736000000000\r\n\r\nWARNING: noise\n5678 1234 134089736001239999\n')).toEqual([
       { pid: 4, ppid: 0, created: NaN },
       { pid: 1234, ppid: 4, created: 1764500000000 },
       { pid: 5678, ppid: 1234, created: 1764500000123 },
     ]);
   });
+});
+
+describe('the process snapshot', () => {
+  const powershell = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const run = (script: string) =>
+    new Promise<string>((resolve, reject) =>
+      execFile(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout: 60_000, maxBuffer: 16 * 1024 * 1024 }, (err, out) => (err ? reject(err) : resolve(out))),
+    );
+  const bornAt = Date.now() - process.uptime() * 1000;
+
+  // Found in the 0.7.0 review: machines locked down by policy run PowerShell in ConstrainedLanguage mode, which refused
+  // the snapshot, so nothing the agent's commands left running was ever stopped there.
+  it.skipIf(process.platform !== 'win32').each(['FullLanguage', 'ConstrainedLanguage'])('lists this process with its creation time in %s mode', async (mode) => {
+    const rows = parseSnapshot(await run(`$ExecutionContext.SessionState.LanguageMode = '${mode}'; ${SNAPSHOT_SCRIPT}`));
+    const self = rows.find((r) => r.pid === process.pid);
+    expect(self?.ppid).toBe(process.ppid);
+    expect(Math.abs(self!.created - bornAt)).toBeLessThan(5000);
+  }, 60_000);
 });

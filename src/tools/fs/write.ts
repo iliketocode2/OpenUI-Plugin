@@ -61,21 +61,33 @@ export const writeFileTool: Tool<WriteArgs> = {
   title: (a) => `Write ${a.path}`,
   async prepare(args, ctx) {
     const target = ctx.paths.resolve(args.path);
+    // A write outside the workspace or to a file with secrets always asks the user. Until then the model may not learn
+    // anything about that path ("is not a file", "not UTF-8", no permission, open in an editor), so those errors wait
+    // until after the approval, unless the user already let read_file read it.
+    const guarded = (target.zone === 'outside' || target.sensitive) && !ctx.approvedReads?.has(realPath(target.absolute));
     const unsaved = unsavedChanges(ctx, target);
-    if (unsaved) return unsaved;
-    const before = await readExisting(target.absolute, target.display).catch((e: Error) => e);
-    if (before instanceof Error) return fail(before.message);
+    if (unsaved && !guarded) return unsaved;
+    const existing = await readExisting(target.absolute, target.display).catch((e: Error) => e);
+    if (existing instanceof Error && !guarded) return fail(existing.message);
+    const unreadable = existing instanceof Error ? existing : undefined;
+    const before = existing instanceof Error ? undefined : existing;
     let content = before !== undefined && usesCrlf(before) && !args.content.includes('\r\n') ? toCrlf(args.content) : args.content;
     // read_file hides a byte order mark, so the model never sends one; keep the file's.
     if (before?.startsWith(BOM) && !content.startsWith(BOM)) content = BOM + content;
     const lines = countLines(content);
     const diff = before === undefined ? computeDiff('', content) : computeDiff(before, content);
-    const title = before === undefined ? `Write ${target.display} — ${plural(lines, 'line')}` : `Write ${target.display} — ${changeSummary(diff)}`;
+    // The card is shown to the user, not the model, so it may say what is wrong.
+    const title = unreadable
+      ? `Write ${target.display} — will fail: ${unreadable.message.split('. ')[0]}`
+      : before === undefined
+        ? `Write ${target.display} — ${plural(lines, 'line')}`
+        : `Write ${target.display} — ${changeSummary(diff)}`;
     return {
       access: { kind: 'write', paths: [target] },
       card: { title, diff: diff.unified },
       preview: { absolute: target.absolute, display: target.display, before: before ?? '', after: content },
       async execute() {
+        if (unreadable) return fail(unreadable.message);
         // The file can change while the approval is open; overwriting it would silently discard that work.
         const current = await readExisting(target.absolute, target.display);
         if (current !== before) {

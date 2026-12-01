@@ -99,6 +99,11 @@ describe('browser tools in the agent loop', () => {
         r
           .writeHead(200, { 'Content-Type': 'text/html' })
           .end('<title>Late</title><p>allowed page</p><script>setTimeout(() => document.body.append(Object.assign(document.createElement("iframe"), { src: "/redirect" })), 500)</script>'),
+      // A refused frame whose #fragment the app then changes (a client-side route): it still shows only our notice.
+      '/frame-fragment': (r) =>
+        r
+          .writeHead(200, { 'Content-Type': 'text/html' })
+          .end(`<title>Fragment</title><p>allowed page</p><iframe id="f" src="${otherUrl}"></iframe><script>setTimeout(() => { document.getElementById("f").src = "${otherUrl}#/route"; }, 500)</script>`),
     };
     const allowedApp = http.createServer((q, r) => (pages[q.url ?? ''] ?? ((res: http.ServerResponse) => res.writeHead(404).end()))(r));
     await new Promise<void>((r) => allowedApp.listen(0, '127.0.0.1', () => r()));
@@ -120,10 +125,14 @@ describe('browser tools in the agent loop', () => {
         // Again, but the agent then opens another page: that page is fine, and the frame's console output is gone.
         call('browser', { action: 'navigate', url: `${base}/late-frame` }),
         { ...call('browser', { action: 'navigate', url: `${base}/moves` }), headersDelayMs: 1500 },
+        call('browser', { action: 'navigate', url: `${base}/frame-fragment` }),
+        { ...call('browser', { action: 'read_text' }), headersDelayMs: 1500 },
         say('done'),
       );
       await h.session.send('look', h.ctx);
-      const results = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((i) => String(body(i).messages.at(-1)!.content));
+      const results = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14].map((i) => String(body(i).messages.at(-1)!.content));
+      // Found in the 0.7.0 review: changing only the refused frame's #fragment closed the allowed page.
+      expect(results[13]).toMatch(/allowed page/);
       // Found in the final review: a frame that redirects is loaded without the request check, so the page is closed
       // instead (and nothing it showed is returned).
       expect(results[6]).toMatch(/The page loaded http:\/\/127\.0\.0\.1:\d+ \(in a frame or through a redirect\), which the user has not allowed the browser tool to use, so the page was closed/);

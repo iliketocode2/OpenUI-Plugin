@@ -312,9 +312,13 @@ export class AgentController implements vscode.Disposable {
     // "/plan <task>" plans the task in plan mode; "/plan" alone only switches to it.
     const plan = /^\/plan(?:\s+([\s\S]*))?$/.exec(text.trim());
     if (plan) {
-      if (this.session.busy) return;
       await this.setMode('plan');
       if (!plan[1]?.trim()) return;
+      // Another message can start a run while the mode changes, and session.send would then drop the task silently.
+      if (this.session.busy) {
+        this.listener?.insertText(text);
+        return;
+      }
       text = plan[1].trim();
     }
     const ctx = this.runContext();
@@ -372,6 +376,9 @@ export class AgentController implements vscode.Disposable {
     this.session = this.newAgentSession(record);
     this.titleOverride = record.title;
     this.dirty = false;
+    // Queued messages it had not delivered went back to the message box (see AgentSession.restore): save that, or they
+    // would come back each time the session is opened.
+    if (record.queued?.length) this.markDirty();
     this.emitState();
     this.warmUp();
   }
@@ -523,6 +530,7 @@ export class AgentController implements vscode.Disposable {
     if (!this.dirty) return this.saving;
     const live = this.currentRecord();
     if (!live || this.deletedSessions.has(live.id)) return this.saving;
+    // Copied before the first await: closing VS Code stops the run while this save is in progress (extension.ts).
     const record = structuredClone(live);
     this.dirty = false;
     this.saving = this.saving

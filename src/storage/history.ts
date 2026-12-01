@@ -26,9 +26,13 @@ export interface SessionRecord {
   todosStale?: boolean;
   checkpoints: SerializedCheckpoint[];
   scratchpad?: string;
-  turns?: [string, { wire: number; transcript: number }][];
+  turns?: [string, { wire: number; transcript: number; appendAt?: number }][];
   /** Notes for the model that wait for the next user message. */
   notes?: string[];
+  /** For each note, the transcript item it is about (the rewound message, the review), or null. */
+  noteItems?: (string | null)[];
+  /** Messages the user queued that the run had not delivered yet when the session was saved. */
+  queued?: string[];
 }
 
 export interface SessionSummary {

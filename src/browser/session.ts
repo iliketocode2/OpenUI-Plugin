@@ -281,6 +281,9 @@ export class BrowserSession {
   async close(): Promise<void> {
     this.starting = undefined;
     await this.teardown();
+    // The page is gone, with what it showed: a later action reports that no page is open, not a closed page's frame.
+    this.unallowedShown.clear();
+    this.clearLogs();
     // On Windows a browser that is still exiting keeps its profile files open; keep trying for a few seconds more.
     // Anything still left is removed at a later startup.
     await rm(this.opts.profileDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => undefined);
@@ -414,9 +417,10 @@ export class BrowserSession {
     page.on('framenavigated', (frame) => {
       if (!this.allowedOrigins || this.page !== page) return;
       const url = frame.url();
-      // Compared without the #fragment, which the frame's address keeps and a request's may not.
+      // Compared without the #fragment, which the frame's address keeps and a request's may not. Kept while it matches:
+      // the app changing only the frame's #fragment stays in our notice (a same-document navigation, nothing loaded).
       const notice = this.refused.get(frame) === withoutFragment(url);
-      this.refused.delete(frame);
+      if (!notice) this.refused.delete(frame);
       const origin = httpOrigin(url);
       if (origin && !notice && !this.allowedOrigins.has(origin)) this.unallowedShown.add(origin);
     });

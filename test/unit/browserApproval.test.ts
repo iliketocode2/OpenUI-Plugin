@@ -77,6 +77,48 @@ describe('browser tool approval per local origin', () => {
     expect(pageUrl).toBe('http://localhost:8080/admin');
   });
 
+  it('closes a page that moved to an origin not allowed while an action failed, without returning the error', async () => {
+    await (await access({ action: 'navigate', url: 'http://127.0.0.1:3000/' })).prepared.execute();
+    const fake = env.ctx.browser() as unknown as Record<string, unknown>;
+    // Playwright's timeout call log quotes the element it found, here on the other app's page.
+    fake.type = async () => {
+      pageUrl = 'http://127.0.0.1:9000/admin';
+      throw new Error('Timeout 10000ms exceeded.\n  - locator resolved to <input value="OTHER-APP-SECRET">');
+    };
+    const r = await (await access({ action: 'type', selector: '#name', text: 'x' })).prepared.execute();
+    expect(r.isError).toBe(true);
+    expect(r.content).toMatch(/The page moved to http:\/\/127\.0\.0\.1:9000, .*the result of type was discarded/);
+    expect(r.content).not.toMatch(/OTHER-APP-SECRET/);
+    expect(pageUrl).toBe('about:blank');
+
+    // The same when only a frame showed it.
+    await (await access({ action: 'navigate', url: 'http://127.0.0.1:3000/' })).prepared.execute();
+    fake.unallowedLoads = () => ['http://127.0.0.1:9000'];
+    fake.click = async () => {
+      throw new Error('locator resolved to <button>OTHER-APP-SECRET</button>');
+    };
+    const framed = await (await access({ action: 'click', selector: '#go' })).prepared.execute();
+    expect(framed.content).toMatch(/The page loaded http:\/\/127\.0\.0\.1:9000 .*the result of click was discarded/);
+    expect(framed.content).not.toMatch(/OTHER-APP-SECRET/);
+
+    // On an allowed page, the error is the action's own.
+    delete fake.unallowedLoads;
+    await (await access({ action: 'navigate', url: 'http://127.0.0.1:3000/' })).prepared.execute();
+    await expect((await access({ action: 'click', selector: '#missing' })).prepared.execute()).rejects.toThrow(/locator resolved/);
+  });
+
+  it('closes the browser without a failure when a frame showed an origin not allowed', async () => {
+    await (await access({ action: 'navigate', url: 'http://127.0.0.1:3000/' })).prepared.execute();
+    const fake = env.ctx.browser() as unknown as Record<string, unknown>;
+    fake.unallowedLoads = () => ['http://127.0.0.1:9000'];
+    fake.close = async () => {
+      pageUrl = undefined;
+    };
+    const r = await (await access({ action: 'close' })).prepared.execute();
+    expect(r.isError).toBeFalsy();
+    expect(r.content).toMatch(/Browser closed/);
+  });
+
   it('is asked in every permission mode, with a warning', () => {
     for (const mode of ['ask', 'auto', 'review'] as const) {
       const d = decide({ mode, access: { kind: 'browser', origin: 'http://localhost:5173', action: 'open' }, allowlist: ['npm test'] });

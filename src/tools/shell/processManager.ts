@@ -1,5 +1,5 @@
 import type { ChildProcess } from 'node:child_process';
-import { createWriteStream, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { createWriteStream, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import type { Readable } from 'node:stream';
@@ -38,6 +38,9 @@ interface Entry extends ManagedProcess {
   lingered?: boolean;
   /** Resolves once the output is complete: when the streams close, or shortly after the shell exits. */
   done: Promise<void>;
+  /** Resolves when nothing holds the output any more (also what the shell left in the background has exited), or the
+   * shell failed to start. */
+  closed: Promise<void>;
   listeners: Set<() => void>;
 }
 
@@ -59,6 +62,8 @@ const WAIT_FOR_WINDOW = 16_000;
 /** Kill targets of finished commands remembered for the sweep when the session ends; older ones are assumed to have
  * nothing left. */
 const FINISHED_LIMIT = 300;
+/** How long stop waits for the output to close once what held it was killed. */
+const STOP_CLOSE_WAIT_MS = 2000;
 
 /** Starts, watches and stops every command the agent runs, in the foreground or the background. */
 export class ProcessManager {
@@ -125,6 +130,10 @@ export class ProcessManager {
       child,
       ...(winpidFile ? { winpidFile } : {}),
       listeners,
+      closed: new Promise((resolve) => {
+        child.once('close', () => resolve());
+        child.once('error', () => resolve());
+      }),
       done: new Promise((resolve) => {
         const settle = () => {
           if (settled) return;
@@ -241,12 +250,17 @@ export class ProcessManager {
     });
   }
 
-  /** Stops the process and everything it started, also after its shell exited (see killTrees). */
+  /** Stops the process and everything it started, also after its shell exited (see killTrees). False when its shell, or
+   * something it left holding its output, is still running afterwards: one Windows cannot trace back to the shell
+   * (its parent exited too), for example. */
   async stop(id: string): Promise<boolean> {
     const entry = this.procs.get(id);
     if (!entry) return false;
     await this.kill([entry]);
-    return true;
+    if (entry.exitCode === undefined) return false;
+    // What held the output closes it as it exits, which takes a moment after the kill.
+    await Promise.race([entry.closed, new Promise((r) => setTimeout(r, STOP_CLOSE_WAIT_MS).unref())]);
+    return !entry.lingering;
   }
 
   /** Drops a finished run_command call from the table. One that left something running stays listed, so the process
@@ -320,7 +334,12 @@ export class ProcessManager {
           this.winpidDir = path.join(this.stateDir, '.pids');
           mkdirSync(this.winpidDir, { recursive: true });
         } else {
-          this.winpidDir = mkdtempSync(path.join(tmpdir(), 'owui-agent-pids-'));
+          if (!prunedPidDirs) {
+            prunedPidDirs = true;
+            pruneStalePidDirs();
+          }
+          // Named after this process, so a later one can tell when it is gone (see pruneStalePidDirs).
+          this.winpidDir = mkdtempSync(path.join(tmpdir(), `${PID_DIR_PREFIX}${process.pid}-`));
         }
       }
       return path.join(this.winpidDir, `${id}.winpid`);
@@ -341,6 +360,50 @@ export class ProcessManager {
     await killTrees(targets);
     const running = entries.filter((e) => e.exitCode === undefined);
     if (running.length) await Promise.race([Promise.all(running.map((e) => e.done)), new Promise((r) => setTimeout(r, 3000).unref())]);
+  }
+}
+
+const PID_DIR_PREFIX = 'owui-agent-pids-';
+const DAY_MS = 24 * 60 * 60 * 1000;
+let prunedPidDirs = false;
+
+/**
+ * Removes the temporary process-ID folders that a VS Code window which ended without stopAll (a crash, a killed
+ * extension host) left in `root`. Only this extension's folders (owui-agent-pids-<owner pid>-<6 characters>), and only
+ * when the process that made one is gone. A folder from before the owner was in the name is removed once it is a day
+ * old. Another window's live folder is never touched, as its sweep still needs those files.
+ */
+export function pruneStalePidDirs(root = tmpdir(), now = Date.now()): void {
+  let names: string[];
+  try {
+    names = readdirSync(root);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    const m = new RegExp(`^${PID_DIR_PREFIX}(?:(\\d+)-)?[A-Za-z0-9]{6}$`).exec(name);
+    if (!m) continue;
+    const dir = path.join(root, name);
+    try {
+      const st = lstatSync(dir);
+      if (!st.isDirectory()) continue;
+      const owner = m[1] === undefined ? undefined : Number(m[1]);
+      if (owner === process.pid) continue;
+      if (owner === undefined ? now - st.mtimeMs < DAY_MS : processExists(owner)) continue;
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // In use, or already gone.
+    }
+  }
+}
+
+/** A process with this ID exists (possibly another one that reused it, which only keeps a folder longer). */
+function processExists(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM';
   }
 }
 

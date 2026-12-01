@@ -80,21 +80,25 @@ export class PathGuard {
   classify(absolute: string): ResolvedPath {
     const real = realOrNearest(absolute);
     // Check the link target too, so a link named notes.txt that points at .env still counts as sensitive.
-    const instructions = INSTRUCTIONS.test(absolute) || INSTRUCTIONS.test(real) || this.isLoadedInstructions(real);
-    const flags = {
-      sensitive: isSensitivePath(absolute) || isSensitivePath(real),
-      control: CONTROL.test(absolute) || CONTROL.test(real) || instructions,
-      ...(instructions ? { instructions } : {}),
+    // An AGENTS.md in the scratchpad is the agent's own scratch file: no session loads it, so it only counts when it
+    // really is the workspace's (a hard link has its own path in the scratchpad; a symbolic link resolves out of it).
+    const flags = (inScratchpad: boolean) => {
+      const instructions = (!inScratchpad && (INSTRUCTIONS.test(absolute) || INSTRUCTIONS.test(real))) || this.isLoadedInstructions(real);
+      return {
+        sensitive: isSensitivePath(absolute) || isSensitivePath(real),
+        control: CONTROL.test(absolute) || CONTROL.test(real) || instructions,
+        ...(instructions ? { instructions } : {}),
+      };
     };
     for (const root of this.roots()) {
       const r = realOrNearest(root);
-      if (this.within(real, r)) return { absolute, zone: 'workspace', root, display: this.relativeName(absolute, real, root, r), ...flags };
+      if (this.within(real, r)) return { absolute, zone: 'workspace', root, display: this.relativeName(absolute, real, root, r), ...flags(false) };
     }
     const sp = realOrNearest(this.scratchpad);
     if (this.within(real, sp)) {
-      return { absolute, zone: 'scratchpad', root: this.scratchpad, display: `<scratchpad>/${this.relativeName(absolute, real, this.scratchpad, sp)}`, ...flags };
+      return { absolute, zone: 'scratchpad', root: this.scratchpad, display: `<scratchpad>/${this.relativeName(absolute, real, this.scratchpad, sp)}`, ...flags(true) };
     }
-    return { absolute, zone: 'outside', display: absolute, ...flags };
+    return { absolute, zone: 'outside', display: absolute, ...flags(false) };
   }
 
   /** Whether `real` is the file a workspace root's AGENTS.md really is: AGENTS.md may be a link to CLAUDE.md, or a

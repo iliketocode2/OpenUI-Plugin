@@ -84,6 +84,37 @@ describe('write_file', () => {
     expect('access' in prepared && prepared.access.kind === 'write' && prepared.access.paths[0]!.zone).toBe('outside');
   });
 
+  it('tells the model nothing about a file that needs approval until the user approves the write', async () => {
+    // Found in the 0.7.0 review: prepare runs before approval, and its errors said whether an outside path is a folder
+    // or a file that is not UTF-8.
+    const dir = path.join(env.scratchpad, '..', `owui-outside-dir-${Date.now()}`);
+    const legacy = path.join(env.scratchpad, '..', `owui-outside-legacy-${Date.now()}.txt`);
+    await mkdir(dir);
+    await writeFile(legacy, Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]));
+    await mkdir(path.join(env.workspace, '.env'));
+    type Prepared = { access?: unknown; card?: { title: string }; execute(): Promise<{ content: string; isError?: boolean }> };
+    try {
+      for (const p of [dir, legacy, '.env']) {
+        const prepared = (await writeFileTool.prepare({ path: p, content: 'x' }, env.ctx)) as Prepared & { content?: string };
+        // No error before approval: the write goes to the user, who sees why it will fail.
+        expect(prepared.content, p).toBeUndefined();
+        expect(prepared.access, p).toBeDefined();
+        expect(prepared.card!.title, p).toMatch(/will fail/);
+        // After the user approves, the error is reported and nothing is written.
+        const r = await prepared.execute();
+        expect(r.isError, p).toBe(true);
+        expect(r.content, p).toMatch(/is not a file|is not UTF-8/);
+      }
+      expect(await readFile(legacy)).toEqual(Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]));
+      // A workspace file is not guarded, so its error still comes straight back.
+      await mkdir(path.join(env.workspace, 'folder'));
+      expect((await env.run(writeFileTool, { path: 'folder', content: 'x' })).content).toMatch(/is not a file/);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+      await rm(legacy, { force: true });
+    }
+  });
+
   // The user can edit or create the file while the approval is open; overwriting it would lose that work silently.
   it('refuses to overwrite a file that changed, or appeared, after the write was prepared', async () => {
     type Prepared = { execute(): Promise<{ content: string; isError?: boolean }> };

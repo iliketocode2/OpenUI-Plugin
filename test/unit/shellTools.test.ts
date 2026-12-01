@@ -1,9 +1,11 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { processTool, runCommandTool, startProcessTool, waitForPattern } from '../../src/tools/shell/tools';
+import { pruneStalePidDirs } from '../../src/tools/shell/processManager';
 import { commandEnv, killTrees } from '../../src/tools/shell/spawn';
 import { availableShells, createToolEnv, type TestEnv } from '../helpers/toolContext';
 
@@ -209,6 +211,26 @@ describe('processes a command leaves running', () => {
     expect(await gone(pid)).toBe(true);
   });
 
+  it.skipIf(process.platform !== 'win32')('Windows: does not report "Stopped" when what a command left running cannot be found', async () => {
+    // Found in the 0.7.0 review. cmd → cmd (exits) → server: the server's parent has exited too, so Windows keeps no
+    // record linking it to our shell, and the stop finds nothing to end.
+    const k = await keeper('server-unreachable');
+    const r = await env.run(runCommandTool, { command: `start /b "" cmd /c start /b "" ${node} "${k.script}" "${k.pidFile}" & echo parent done`, description: 'Leave a server two levels down', shell: 'cmd' });
+    const id = /listed as (run\d+)/.exec(r.content)?.[1];
+    expect(id, r.content).toBeDefined();
+    const pid = await k.pid();
+    try {
+      const stop = await env.run(processTool, { action: 'stop', id: id! });
+      expect(stop.isError).toBe(true);
+      expect(stop.content).not.toMatch(/^Stopped/);
+      expect(stop.content).toMatch(new RegExp(`Process ${id} is still running: its shell exited, but a process it left in the background could not be found`));
+      expect(alive(pid)).toBe(true);
+      expect((await env.run(processTool, { action: 'list' })).content).toMatch(new RegExp(`${id}\\texited \\(0\\), left a process running`));
+    } finally {
+      process.kill(pid);
+    }
+  });
+
   it.skipIf(process.platform !== 'win32')('Windows: the end of the session leaves alone what a finished command started detached', async () => {
     // Like `start "" https://…` opening the user's browser, or a document opened in its app. Found in the 0.7.0 review:
     // the sweep force-closed those, with whatever the user had open in them.
@@ -297,6 +319,35 @@ describe('processes a command leaves running', () => {
       expect(alive(pid)).toBe(true);
     } finally {
       process.kill(pid);
+    }
+  });
+});
+
+describe('temporary process-ID folders', () => {
+  it('removes the folders of windows that ended without cleaning up, and only those', async () => {
+    // Found in the 0.7.0 review: a crash left owui-agent-pids-* folders in the temporary folder, and nothing removed them.
+    const root = await mkdtemp(path.join(os.tmpdir(), 'owui-prune-test-'));
+    try {
+      const exited = spawn(process.execPath, ['-e', ''], { stdio: 'ignore', windowsHide: true });
+      const deadPid = await new Promise<number>((r) => exited.once('exit', () => r(exited.pid!)));
+      const names = {
+        dead: `owui-agent-pids-${deadPid}-aB3dE6`,
+        live: `owui-agent-pids-${process.ppid}-aB3dE6`,
+        mine: `owui-agent-pids-${process.pid}-aB3dE6`,
+        oldUnnamed: 'owui-agent-pids-Xy12Zw',
+        newUnnamed: 'owui-agent-pids-Qr34St',
+        other: `other-app-pids-${deadPid}-aB3dE6`,
+      };
+      for (const n of Object.values(names)) await mkdir(path.join(root, n));
+      await writeFile(path.join(root, names.dead, 'run1.winpid'), '1234');
+      const twoDaysAgo = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+      await utimes(path.join(root, names.oldUnnamed), twoDaysAgo, twoDaysAgo);
+      // A file with a matching name is not a folder of ours.
+      await writeFile(path.join(root, `owui-agent-pids-${deadPid}-fIlE00`), '');
+      pruneStalePidDirs(root);
+      expect((await readdir(root)).sort()).toEqual([names.live, names.mine, names.newUnnamed, names.other, `owui-agent-pids-${deadPid}-fIlE00`].sort());
+    } finally {
+      await rm(root, { recursive: true, force: true });
     }
   });
 });
