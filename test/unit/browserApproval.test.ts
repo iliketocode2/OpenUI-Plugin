@@ -1,3 +1,4 @@
+import { readdir } from 'node:fs/promises';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { decide } from '../../src/agent/permissions';
 import type { BrowserSession } from '../../src/browser/session';
@@ -9,21 +10,33 @@ let env: TestEnv;
 let pageUrl: string | undefined;
 /** Where the fake server redirects an address to. */
 let redirects: Record<string, string>;
+/** Origins not allowed that a frame of the fake page showed (BrowserSession.unallowedLoads). */
+let shown: string[];
 
 beforeEach(async () => {
   env = await createToolEnv();
   pageUrl = undefined;
   redirects = {};
+  shown = [];
   // A stand-in for the real browser: these tests are about when the user is asked, not about Chrome.
   const fake = {
     currentUrl: () => pageUrl,
     navigate: async (url: string) => {
+      shown = [];
       pageUrl = redirects[url] ?? url;
       return { status: 200, url: pageUrl, title: 'App' };
     },
     leave: async () => {
       pageUrl = 'about:blank';
+      shown = [];
     },
+    // As the real one: the page is gone, and with it what its frames showed.
+    close: async () => {
+      pageUrl = undefined;
+      shown = [];
+    },
+    unallowedLoads: () => shown,
+    screenshot: async () => ({ data: Buffer.from('PIXELS'), mime: 'image/png' as const }),
     click: async () => undefined,
     drainLogs: () => '',
   } as unknown as BrowserSession;
@@ -75,6 +88,62 @@ describe('browser tool approval per local origin', () => {
     env.ctx.browserOrigins!.add('http://localhost:8080');
     expect((await (await access({ action: 'navigate', url: 'http://localhost:3000/login' })).prepared.execute()).isError).toBeFalsy();
     expect(pageUrl).toBe('http://localhost:8080/admin');
+  });
+
+  it('closes a page that moved to an origin not allowed while an action failed, without returning the error', async () => {
+    await (await access({ action: 'navigate', url: 'http://127.0.0.1:3000/' })).prepared.execute();
+    const fake = env.ctx.browser() as unknown as Record<string, unknown>;
+    // Playwright's timeout call log quotes the element it found, here on the other app's page.
+    fake.type = async () => {
+      pageUrl = 'http://127.0.0.1:9000/admin';
+      throw new Error('Timeout 10000ms exceeded.\n  - locator resolved to <input value="OTHER-APP-SECRET">');
+    };
+    const r = await (await access({ action: 'type', selector: '#name', text: 'x' })).prepared.execute();
+    expect(r.isError).toBe(true);
+    expect(r.content).toMatch(/The page moved to http:\/\/127\.0\.0\.1:9000, .*the result of type was discarded/);
+    expect(r.content).not.toMatch(/OTHER-APP-SECRET/);
+    expect(pageUrl).toBe('about:blank');
+
+    // The same when only a frame showed it.
+    await (await access({ action: 'navigate', url: 'http://127.0.0.1:3000/' })).prepared.execute();
+    shown = ['http://127.0.0.1:9000'];
+    fake.click = async () => {
+      throw new Error('locator resolved to <button>OTHER-APP-SECRET</button>');
+    };
+    const framed = await (await access({ action: 'click', selector: '#go' })).prepared.execute();
+    expect(framed.content).toMatch(/The page loaded http:\/\/127\.0\.0\.1:9000 .*the result of click was discarded/);
+    expect(framed.content).not.toMatch(/OTHER-APP-SECRET/);
+
+    // On an allowed page, the error is the action's own.
+    await (await access({ action: 'navigate', url: 'http://127.0.0.1:3000/' })).prepared.execute();
+    await expect((await access({ action: 'click', selector: '#missing' })).prepared.execute()).rejects.toThrow(/locator resolved/);
+  });
+
+  it('closes the browser without a failure when a frame showed an origin not allowed', async () => {
+    await (await access({ action: 'navigate', url: 'http://127.0.0.1:3000/' })).prepared.execute();
+    shown = ['http://127.0.0.1:9000'];
+    const r = await (await access({ action: 'close' })).prepared.execute();
+    expect(r.isError).toBeFalsy();
+    expect(r.content).toMatch(/Browser closed/);
+  });
+
+  it('keeps no screenshot of a page it discards', async () => {
+    await (await access({ action: 'navigate', url: 'http://127.0.0.1:3000/' })).prepared.execute();
+    const updates: { image?: string }[] = [];
+    env.ctx.update = (u) => updates.push(u);
+    // A frame showed another app: its pixels are in the screenshot.
+    shown = ['http://127.0.0.1:9000'];
+    const r = await (await access({ action: 'screenshot' })).prepared.execute();
+    expect(r.content).toMatch(/The page loaded http:\/\/127\.0\.0\.1:9000 .*the result of screenshot was discarded/);
+    expect(r.images).toBeUndefined();
+    expect(updates.some((u) => u.image)).toBe(false);
+    expect((await readdir(env.ctx.scratchpad).catch(() => [])).filter((f) => f.startsWith('screenshot-'))).toEqual([]);
+    // On an allowed page it is saved and shown.
+    await (await access({ action: 'navigate', url: 'http://127.0.0.1:3000/' })).prepared.execute();
+    const saved = await (await access({ action: 'screenshot' })).prepared.execute();
+    expect(saved.content).toMatch(/Saved to .*screenshot-/);
+    expect(updates.some((u) => u.image?.startsWith('data:image/png;base64,'))).toBe(true);
+    expect((await readdir(env.ctx.scratchpad)).filter((f) => f.startsWith('screenshot-'))).toHaveLength(1);
   });
 
   it('is asked in every permission mode, with a warning', () => {

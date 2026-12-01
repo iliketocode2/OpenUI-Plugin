@@ -118,6 +118,31 @@ describe('OWUI Agent plan mode, diffs and rewind (integration)', () => {
     assert.match(String((mock.chatRequests()[3]!.body as { messages: { content: unknown }[] }).messages.at(-1)?.content), /\/planet facts$/);
   });
 
+  it('gives a /plan task back to the message box when another message starts a run while the mode changes', async () => {
+    // The second message started the run, and the /plan task was dropped without a trace.
+    type Listener = { insertText(text: string): void };
+    const holder = api.controller as unknown as { listener: Listener | undefined };
+    const original = holder.listener!;
+    const given: string[] = [];
+    holder.listener = { ...original, insertText: (text) => given.push(text) };
+    try {
+      await api.controller.setMode('auto');
+      // Slow, so the other message's run is still going when the mode is saved (a run that already ended leaves the
+      // /plan task free to run, which is fine but not what this tests).
+      mock.enqueue({ ...say('ok'), headersDelayMs: 1500 });
+      const planning = api.controller.send('/plan add a test');
+      // Sent while /plan waits for the mode to be saved.
+      const other = api.controller.send('something else');
+      await Promise.all([planning, other]);
+      assert.deepEqual(given, ['/plan add a test']);
+      assert.equal(mock.chatRequests().length, 1);
+      assert.match(String((mock.chatRequests()[0]!.body as { messages: { content: unknown }[] }).messages.at(-1)?.content), /something else$/);
+    } finally {
+      holder.listener = original;
+      await api.controller.setMode('ask');
+    }
+  });
+
   it('opens the native diff editor for an edit', async () => {
     await api.controller.setMode('auto');
     await writeFile(path.join(ws, 'diffme.txt'), 'alpha\n');

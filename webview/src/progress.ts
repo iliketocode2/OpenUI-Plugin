@@ -5,7 +5,7 @@ type Reply = Extract<TranscriptItem, { kind: 'assistant' }>;
 
 /** Characters per output token for the live rate. Model output (prose, code, JSON) runs close to 4; the server's own
  * count replaces this estimate once the reply ends, when it reports usage. */
-const CHARS_PER_OUTPUT_TOKEN = 4;
+export const CHARS_PER_OUTPUT_TOKEN = 4;
 /** Below this much generating time a rate is mostly noise from the first chunk's timing. */
 const MIN_RATE_MS = 1500;
 
@@ -43,7 +43,8 @@ export function clock(ms: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
-function tokens(n: number): string {
+/** A token count for people: 950, 1.2k, 12k. */
+export function formatTokens(n: number): string {
   if (n < 1000) return String(Math.round(n));
   return n < 9950 ? `${(n / 1000).toFixed(1)}k` : `${Math.round(n / 1000)}k`;
 }
@@ -83,7 +84,7 @@ export function replyProgress(item: Reply, now: number, warming: boolean): Reply
     // A failed attempt waits before the next; the line below the reply says why and for how long.
     if (item.interrupted) return { label: 'Waiting to retry', clock: elapsed, detail: item.interrupted };
     if (item.firstAt === undefined) {
-      const size = item.promptTokens ? ` (request: about ${tokens(item.promptTokens)} tokens)` : '';
+      const size = item.promptTokens ? ` (request: about ${formatTokens(item.promptTokens)} tokens)` : '';
       return warming
         ? {
             label: 'Waiting for the warm-up to finish',
@@ -113,7 +114,7 @@ export function replyProgress(item: Reply, now: number, warming: boolean): Reply
   const parts = [`Took ${total}`];
   if (item.firstAt !== undefined) parts.push(`first response after ${formatDuration(item.firstAt - item.ts)}`);
   // Counted tokens are worth showing even without a rate (a reply that arrived in one piece has no generating time).
-  if (out.exact) parts.push(r ? `${tokens(out.count)} tokens at ${r}` : `${tokens(out.count)} tokens`);
-  else if (r) parts.push(`about ${tokens(out.count)} tokens at ${r.replace('~', '')} (estimated; the server reported no usage)`);
+  if (out.exact) parts.push(r ? `${formatTokens(out.count)} tokens at ${r}` : `${formatTokens(out.count)} tokens`);
+  else if (r) parts.push(`about ${formatTokens(out.count)} tokens at ${r.replace('~', '')} (estimated; the server reported no usage)`);
   return { label: total, ...(r ? { rate: r } : {}), detail: `${parts.join(', ')}.` };
 }

@@ -80,21 +80,25 @@ export class PathGuard {
   classify(absolute: string): ResolvedPath {
     const real = realOrNearest(absolute);
     // Check the link target too, so a link named notes.txt that points at .env still counts as sensitive.
-    const instructions = INSTRUCTIONS.test(absolute) || INSTRUCTIONS.test(real) || this.isLoadedInstructions(real);
-    const flags = {
-      sensitive: isSensitivePath(absolute) || isSensitivePath(real),
-      control: CONTROL.test(absolute) || CONTROL.test(real) || instructions,
-      ...(instructions ? { instructions } : {}),
+    // An AGENTS.md in the scratchpad is the agent's own scratch file: no session loads it, so it only counts when it
+    // really is the workspace's (a hard link has its own path in the scratchpad; a symbolic link resolves out of it).
+    const flags = (inScratchpad: boolean) => {
+      const instructions = (!inScratchpad && (INSTRUCTIONS.test(absolute) || INSTRUCTIONS.test(real))) || this.isLoadedInstructions(real);
+      return {
+        sensitive: isSensitivePath(absolute) || isSensitivePath(real),
+        control: CONTROL.test(absolute) || CONTROL.test(real) || instructions,
+        ...(instructions ? { instructions } : {}),
+      };
     };
     for (const root of this.roots()) {
       const r = realOrNearest(root);
-      if (this.within(real, r)) return { absolute, zone: 'workspace', root, display: this.relativeName(absolute, real, root, r), ...flags };
+      if (this.within(real, r)) return { absolute, zone: 'workspace', root, display: this.relativeName(absolute, real, root, r), ...flags(false) };
     }
     const sp = realOrNearest(this.scratchpad);
     if (this.within(real, sp)) {
-      return { absolute, zone: 'scratchpad', root: this.scratchpad, display: `<scratchpad>/${this.relativeName(absolute, real, this.scratchpad, sp)}`, ...flags };
+      return { absolute, zone: 'scratchpad', root: this.scratchpad, display: `<scratchpad>/${this.relativeName(absolute, real, this.scratchpad, sp)}`, ...flags(true) };
     }
-    return { absolute, zone: 'outside', display: absolute, ...flags };
+    return { absolute, zone: 'outside', display: absolute, ...flags(false) };
   }
 
   /** Whether `real` is the file a workspace root's AGENTS.md really is: AGENTS.md may be a link to CLAUDE.md, or a
@@ -104,9 +108,10 @@ export class PathGuard {
       const agents = realOrNearest(path.join(root, 'AGENTS.md'));
       if (this.within(real, agents) && this.within(agents, real)) return true;
       try {
-        const a = statSync(agents);
-        const b = statSync(real);
-        if (a.isFile() && a.ino !== 0 && a.ino === b.ino && a.dev === b.dev) return true;
+        // As bigints: NTFS file IDs go beyond what a Number holds exactly, and two files could round to the same one.
+        const a = statSync(agents, { bigint: true });
+        const b = statSync(real, { bigint: true });
+        if (a.isFile() && a.ino !== 0n && a.ino === b.ino && a.dev === b.dev) return true;
       } catch {
         // One of them does not exist: not the same file.
       }

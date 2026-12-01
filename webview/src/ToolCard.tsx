@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ApprovalDecision, TranscriptItem } from '../../src/shared/protocol';
 import { formatDuration } from '../../src/shared/format';
 import { post, returnFocusToComposer } from './api';
-import { forgetViewMemory, useViewMemory, wasOpenAtLoad } from './viewMemory';
+import { forgetViewMemory, recallView, rememberView, useViewMemory, wasOpenAtLoad } from './viewMemory';
 
 type ToolItem = Extract<TranscriptItem, { kind: 'tool' }>;
 
@@ -27,11 +27,13 @@ export function ToolCard({ item }: { item: ToolItem }) {
   // Only the user's own clicks are kept, with the status the card had then: a card collapsed while it ran must still
   // open when its approval arrives, even if that happened while the view was hidden. The page opens and closes cards
   // on its own as their status changes.
-  const [saved, setSaved] = useViewMemory<{ open: boolean; status: string } | undefined>(`${item.id}:open`, () => undefined);
-  const [open, setOpenUnsaved] = useState(() => (saved && saved.status === item.status ? saved.open : defaultOpen(item)));
+  const [open, setOpenUnsaved] = useState(() => {
+    const saved = recallView<{ open: boolean; status: string }>(`${item.id}:open`);
+    return saved && saved.status === item.status ? saved.open : defaultOpen(item);
+  });
   const setOpen = (next: boolean) => {
     setOpenUnsaved(next);
-    setSaved({ open: next, status: item.status });
+    rememberView(`${item.id}:open`, { open: next, status: item.status });
   };
   const prevStatus = useRef(item.status);
   useEffect(() => {

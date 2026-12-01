@@ -141,6 +141,25 @@ describe('PathGuard', () => {
     }
   });
 
+  it("does not treat an AGENTS.md in the scratchpad as instructions, unless it is the workspace's", async () => {
+    // Writing <scratchpad>/AGENTS.md asked for approval, though no session loads it.
+    const scratchAgents = path.join(scratch, 'notes', 'AGENTS.md');
+    expect(guard.resolve(scratchAgents)).toMatchObject({ zone: 'scratchpad', control: false });
+    expect(guard.resolve(scratchAgents).instructions).toBeUndefined();
+    // Git and VS Code configuration in the scratchpad still asks, as before.
+    expect(guard.resolve(path.join(scratch, '.git', 'config')).control).toBe(true);
+    // A hard link in the scratchpad to the workspace's AGENTS.md is that file.
+    await writeFile(path.join(ws, 'AGENTS.md'), 'Use pnpm.');
+    const hard = path.join(scratch, 'copy.md');
+    await link(path.join(ws, 'AGENTS.md'), hard);
+    try {
+      expect(guard.resolve(hard)).toMatchObject({ zone: 'scratchpad', control: true, instructions: true });
+    } finally {
+      await rm(hard, { force: true });
+      await rm(path.join(ws, 'AGENTS.md'), { force: true });
+    }
+  });
+
   it('treats a link to a sensitive file as sensitive', async () => {
     await writeFile(path.join(ws, '.env'), 'SECRET=1');
     const link = path.join(ws, 'notes.txt');

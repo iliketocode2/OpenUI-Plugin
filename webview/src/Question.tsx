@@ -1,3 +1,4 @@
+import { useEffect } from 'preact/hooks';
 import type { TodoItem, TranscriptItem } from '../../src/shared/protocol';
 import { post, returnFocusToComposer } from './api';
 import { forgetViewMemory, useViewMemory } from './viewMemory';
@@ -10,9 +11,12 @@ export function QuestionCard({ item }: { item: QuestionItem }) {
   // Choices made so far survive the view being hidden and shown again, so a half-answered question is not lost.
   const [selected, setSelected] = useViewMemory<string[][]>(`${item.id}:selected`, () => item.questions.map(() => []));
   const [other, setOther] = useViewMemory<string[]>(`${item.id}:other`, () => item.questions.map(() => ''));
-  if (item.status !== 'open') {
+  const settled = item.status !== 'open';
+  useEffect(() => {
     // Answered or canceled: what was chosen so far no longer matters.
-    forgetViewMemory(`${item.id}:selected`, `${item.id}:other`);
+    if (settled) forgetViewMemory(`${item.id}:selected`, `${item.id}:other`);
+  }, [settled, item.id]);
+  if (settled) {
     return (
       <div class="question question-done">
         {item.questions.map((q, i) => (

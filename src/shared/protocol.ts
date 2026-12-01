@@ -73,7 +73,15 @@ export interface TodoItem {
 }
 
 export type TranscriptItem =
-  | { id: string; kind: 'user'; text: string; ts: number; checkpoint?: string }
+  | {
+      id: string;
+      kind: 'user';
+      text: string;
+      ts: number;
+      checkpoint?: string;
+      /** Sent while the agent worked (a steering message): it continues the request before it rather than starting one. */
+      steering?: boolean;
+    }
   | {
       id: string;
       kind: 'assistant';
@@ -99,7 +107,16 @@ export type TranscriptItem =
     }
   | ({ id: string; kind: 'tool'; ts: number; tool: string; title: string; status: ToolStatus; approval?: ApprovalRequest } & ToolCardUpdate)
   | { id: string; kind: 'question'; ts: number; questions: AskUserQuestion[]; answers?: string[][]; status: 'open' | 'answered' | 'cancelled' }
-  | { id: string; kind: 'review'; ts: number; checkpoint: string; files: ReviewFile[]; status: 'open' | 'done' }
+  | {
+      id: string;
+      kind: 'review';
+      ts: number;
+      checkpoint: string;
+      files: ReviewFile[];
+      status: 'open' | 'done';
+      /** Set since 0.7.1: each file's `written` says what the agent had written (absent: no write of it was recorded). */
+      hashed?: boolean;
+    }
   | ({ id: string; kind: 'summary'; ts: number } & RunSummary)
   | { id: string; kind: 'error'; text: string; ts: number; action?: 'setApiKey' | 'openSettings' | 'retry' | 'continue' | 'setContextSize' }
   | { id: string; kind: 'warning'; text: string; ts: number }
@@ -134,6 +151,9 @@ export interface ReviewFile {
   action: 'modified' | 'added';
   decision?: 'kept' | 'reverted';
   diffId?: string;
+  /** The hash of what the agent had last written to the file when it was offered for review (null: it deleted the
+   * file). A later write by the agent is offered again. */
+  written?: string | null;
 }
 
 export interface ConnectionView {

@@ -6,7 +6,7 @@ import { SOVEREIGNTY_NOTICE } from '../../src/shared/notice';
 import type { AgentMode, HistoryEntry, QueuedMessage, ToWebview, TranscriptItem, ViewState } from '../../src/shared/protocol';
 import { post, returnFocusToComposer } from './api';
 import { codeOf, renderMarkdown } from './markdown';
-import { clock, extensionNow, replyProgress, setExtensionClock } from './progress';
+import { CHARS_PER_OUTPUT_TOKEN, clock, extensionNow, formatTokens, replyProgress, setExtensionClock } from './progress';
 import { loadState, notePageState, saveState } from './viewMemory';
 import { HistoryPanel } from './History';
 import { ReviewCard, RewindControl } from './Review';
@@ -79,15 +79,16 @@ function App() {
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, []);
-  const waiting = state?.transcript.some((t) => (t.kind === 'tool' && t.status === 'awaiting-approval') || (t.kind === 'question' && t.status === 'open')) ?? false;
-  const transcript = state?.transcript;
-  const pastMessages = useMemo(() => (transcript ?? []).flatMap((t) => (t.kind === 'user' ? [t.text] : [])), [transcript]);
+  // The transcript is a new array on every streamed chunk: one pass over it, and the user's messages keep their identity
+  // while they are unchanged, so the composer's history is not rebuilt for each chunk.
+  const { waiting, userTexts } = useMemo(() => scanTranscript(state?.transcript ?? []), [state?.transcript]);
+  const pastMessages = useStable(userTexts);
   useEffect(() => {
     if (waiting) setAnnouncement('The agent is waiting for your input.');
   }, [waiting]);
   // Queued messages appear and disappear without focus moving, so say what happened to them.
   const queuedCount = state?.queued?.length ?? 0;
-  const userCount = state?.transcript.filter((t) => t.kind === 'user').length ?? 0;
+  const userCount = pastMessages.length;
   const prevQueue = useRef({ queued: queuedCount, users: userCount });
   useEffect(() => {
     const prev = prevQueue.current;
@@ -125,7 +126,7 @@ function App() {
       <Composer
         busy={busy}
         queued={state.queued ?? []}
-        waitingForYou={busy && state.transcript.some((t) => (t.kind === 'tool' && t.status === 'awaiting-approval') || (t.kind === 'question' && t.status === 'open'))}
+        waitingForYou={busy && waiting}
         disabled={!state.selectedModel}
         warming={state.warmUp?.status === 'warming'}
         mode={state.mode}
@@ -252,8 +253,23 @@ function WarmUpChip({ warm, model }: { warm: NonNullable<ViewState['warmUp']>; m
   );
 }
 
-function formatTokens(n: number): string {
-  return n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k` : String(n);
+/** Whether a card waits for the user (an approval, a question), and the text of each user message. */
+function scanTranscript(transcript: readonly TranscriptItem[]): { waiting: boolean; userTexts: string[] } {
+  let waiting = false;
+  const userTexts: string[] = [];
+  for (const t of transcript) {
+    if (t.kind === 'user') userTexts.push(t.text);
+    else if ((t.kind === 'tool' && t.status === 'awaiting-approval') || (t.kind === 'question' && t.status === 'open')) waiting = true;
+  }
+  return { waiting, userTexts };
+}
+
+/** The previous array while the new one has the same strings, so memos that depend on it keep their value. */
+function useStable(next: string[]): string[] {
+  const kept = useRef(next);
+  const prev = kept.current;
+  if (prev !== next && (prev.length !== next.length || prev.some((v, i) => v !== next[i]))) kept.current = next;
+  return kept.current;
 }
 
 function ContextMeter({ state }: { state: ViewState }) {
@@ -497,7 +513,7 @@ function AssistantItem({ item, warming }: { item: Extract<TranscriptItem, { kind
       </div>
       {item.reasoning && (
         <details class="reasoning">
-          <summary>{thinking ? 'Reasoning' : `Reasoning (${formatTokens(Math.round(item.reasoning.length / 4))} tokens approx.)`}</summary>
+          <summary>{thinking ? 'Reasoning' : `Reasoning (${formatTokens(Math.round(item.reasoning.length / CHARS_PER_OUTPUT_TOKEN))} tokens approx.)`}</summary>
           <div class="reasoning-body plain">{item.reasoning}</div>
         </details>
       )}
@@ -579,7 +595,18 @@ function Composer({
   const recall = useRef<Recall>(IDLE);
   useEffect(() => saveState({ draft: text, sent }), [text, sent]);
   // Messages sent from this view, then any older ones in the open conversation (after a resume, for example).
-  const entries = useMemo(() => pastMessages.reduceRight((acc, m) => (acc.includes(m) ? acc : [...acc, m]), sent), [sent, pastMessages]);
+  const entries = useMemo(() => {
+    const out = [...sent];
+    const seen = new Set(sent);
+    for (let i = pastMessages.length - 1; i >= 0; i--) {
+      const m = pastMessages[i]!;
+      if (!seen.has(m)) {
+        seen.add(m);
+        out.push(m);
+      }
+    }
+    return out;
+  }, [sent, pastMessages]);
   insertRef.current = (insert: string) => {
     // Text added from the editor (or a rewind) belongs with what the user was writing, not with a message they were
     // only looking at in the history, so browsing goes back to the draft first.

@@ -7,7 +7,7 @@ import { stripThinkTags } from '../owui/reasoning';
 import type { StreamDelta } from '../owui/streamAssembler';
 import { CHARS_PER_TOKEN, checkTruncation, measurePrompt, outputReserve, preflight, tokensFor } from '../owui/tokens';
 import type { AssistantTurn, ContentPart, ToolDefinition, Usage, WireMessage } from '../owui/types';
-import type { CheckpointManager, PlannedChange, RewindResult } from '../checkpoints/checkpoints';
+import { contentHash, type CheckpointManager, type PlannedChange, type RewindResult } from '../checkpoints/checkpoints';
 import { describeSkills, type Skill } from '../skills/discovery';
 import type { SessionRecord } from '../storage/history';
 import { COMPACTION_PROMPT, compact } from './compaction';
@@ -41,6 +41,9 @@ import { formatDuration } from '../shared/format';
 type AssistantItem = Extract<TranscriptItem, { kind: 'assistant' }>;
 type ToolItem = Extract<TranscriptItem, { kind: 'tool' }>;
 type QuestionItem = Extract<TranscriptItem, { kind: 'question' }>;
+/** A note for the model about something the user did (a rewind, a revert), and the transcript item it is about. */
+type PendingNote = { text: string; item: string | null };
+type TurnStart = { wire: number; transcript: number; appendAt?: number; notes?: PendingNote[] };
 
 export interface SessionEvents {
   changed(): void;
@@ -126,7 +129,11 @@ export class AgentSession {
   private controller: AbortController | undefined;
   private readonly approvals = new Map<string, (d: ApprovalDecision) => void>();
   private readonly questions = new Map<string, (answers: string[][] | undefined) => void>();
-  private readonly turnStarts = new Map<string, { wire: number; transcript: number }>();
+  /** Where each user message starts. `appendAt` is set when the message went into the user message before it (the wire
+   * must not hold two in a row): a rewind cuts that message back to this length (text) or number of parts. `notes` are
+   * the notes for the model that went out with this request (its message, or a Continue of it): a rewind that removes
+   * them puts back those about what is still in the conversation. */
+  private readonly turnStarts = new Map<string, TurnStart>();
   private runCheckpoint: string | undefined;
   /** Where "Auto-accept with review" starts: the checkpoint of the message the user sent. A steering message starts a new
    * request mid-run, and a Continue a new run, but the review still covers everything since that message, so a file
@@ -150,7 +157,7 @@ export class AgentSession {
   private announcedMode: AgentMode | undefined;
   /** What the user did that the model must hear about (a code-only rewind, files reverted during review). Sent at the
    * start of the next user message, so the model is never shown a reply it did not write. */
-  private pendingNotes: string[] = [];
+  private pendingNotes: PendingNote[] = [];
   created: number = Date.now();
   private lastCallKey = '';
   private repeatCount = 0;
@@ -211,7 +218,7 @@ export class AgentSession {
     }
     if (scope !== 'code' && !this.turnStarts.has(userItemId)) {
       // The conversation stays, so the model must hear that the files changed under it, as after a code-only rewind.
-      if (result) this.pendingNotes.push(rewoundNote(item.text));
+      if (result) this.pendingNotes.push({ text: rewoundNote(item.text), item: item.id });
       this.pushWarning(
         result
           ? 'The code was rewound, but the conversation before that message was compacted into a summary, so it could not be rewound. Start a new session if the model should forget it.'
@@ -223,18 +230,25 @@ export class AgentSession {
     if (scope !== 'code') {
       const start = this.turnStarts.get(userItemId);
       if (start) {
-        this.wire.splice(start.wire);
+        const merged = start.appendAt === undefined ? undefined : this.wire[start.wire];
+        this.wire.splice(merged ? start.wire + 1 : start.wire);
+        if (merged) this.wire[start.wire] = { ...merged, content: cutContent(merged.content, start.appendAt!) };
         this.transcript.splice(start.transcript);
         this.announcedMode = undefined;
-        this.pendingNotes = [];
-        for (const id of [...this.turnStarts.keys()]) if (!this.transcript.some((t) => t.id === id)) this.turnStarts.delete(id);
+        // A note about a message or review still in the conversation stays true: the files changed under it. That holds
+        // for notes not sent yet, and for notes that went out with a message this rewind removes.
+        const kept = new Set(this.transcript.map((t) => t.id));
+        const removed = [...this.turnStarts].filter(([id]) => !kept.has(id));
+        const notes = [...removed.flatMap(([, s]) => s.notes ?? []), ...this.pendingNotes];
+        this.pendingNotes = notes.filter((n, i) => n.item !== null && kept.has(n.item) && notes.findIndex((m) => m.text === n.text && m.item === n.item) === i);
+        for (const [id] of removed) this.turnStarts.delete(id);
         this.followLatestRequest();
       }
     } else if (result) {
       this.pushWarning(
         `Restored the code to before "${truncateLabel(item.text)}": ${result.restored.length} file(s) restored, ${result.deleted.length} deleted. The conversation was kept; tell the agent what changed.`,
       );
-      this.pendingNotes.push(rewoundNote(item.text));
+      this.pendingNotes.push({ text: rewoundNote(item.text), item: item.id });
     }
     this.events.changed();
     return { text: item.text, ...(result ? { result } : {}) };
@@ -257,7 +271,7 @@ export class AgentSession {
     if (item.files.every((f) => f.decision)) {
       item.status = 'done';
       const reverted = item.files.filter((f) => f.decision === 'reverted').map((f) => f.display);
-      if (reverted.length) this.pendingNotes.push(`[During review the user reverted these files to their earlier state: ${reverted.join(', ')}.]`);
+      if (reverted.length) this.pendingNotes.push({ text: `[During review the user reverted these files to their earlier state: ${reverted.join(', ')}.]`, item: item.id });
     }
     this.events.changed();
   }
@@ -275,7 +289,14 @@ export class AgentSession {
     const user = this.transcript[index];
     this.requestStart = Math.max(0, index);
     this.runCheckpoint = user?.kind === 'user' ? user.checkpoint : undefined;
+    // The review covers the whole request, as during the run (see send): a steering message continues the one before.
     this.reviewStart = this.runCheckpoint;
+    for (let i = index; i >= 0; i--) {
+      const t = this.transcript[i]!;
+      if (t.kind !== 'user') continue;
+      if (t.checkpoint && this.env.checkpoints.get(t.checkpoint)) this.reviewStart = t.checkpoint;
+      if (!t.steering) break;
+    }
   }
 
   canResume(): boolean {
@@ -313,16 +334,23 @@ export class AgentSession {
   }
 
   /** A new request from the user: a message with its own checkpoint (so Rewind works on it) and run summary. */
-  private startRequest(text: string, ctx: RunContext, wireText = text): void {
+  private startRequest(text: string, ctx: RunContext, wireText = text, steering = false): void {
     const id = randomUUID();
-    this.turnStarts.set(id, { wire: this.wire.length, transcript: this.transcript.length });
-    const user: Extract<TranscriptItem, { kind: 'user' }> = { id, kind: 'user', text, ts: Date.now() };
+    const transcriptStart = this.transcript.length;
+    const user: Extract<TranscriptItem, { kind: 'user' }> = { id, kind: 'user', text, ts: Date.now(), ...(steering ? { steering: true } : {}) };
     this.requestStart = this.transcript.length;
     this.transcript.push(user);
     const cp = this.env.checkpoints.begin(text);
     user.checkpoint = cp.id;
     this.runCheckpoint = cp.id;
-    this.wire.push({ role: 'user', content: this.withNotes(wireText, ctx.mode()) });
+    const notes = this.pendingNotes;
+    const at = this.pushUser(this.withNotes(wireText, ctx.mode()));
+    this.turnStarts.set(id, {
+      wire: at.wire,
+      transcript: transcriptStart,
+      ...(at.appendAt === undefined ? {} : { appendAt: at.appendAt }),
+      ...(notes.length ? { notes } : {}),
+    });
     this.lastCallKey = '';
     this.repeatCount = 0;
     this.events.changed();
@@ -335,12 +363,37 @@ export class AgentSession {
     this.pushSummary();
     const text = texts.join('\n\n');
     // The model sees why a new message arrives in the middle of its work, and that it changes what to do next.
-    this.startRequest(text, ctx, `[The user sent this while you were working. Take it into account from now on; it may change or replace the task.]\n\n${text}`);
+    this.startRequest(text, ctx, `[The user sent this while you were working. Take it into account from now on; it may change or replace the task.]\n\n${text}`, true);
+  }
+
+  /** Adds user text to the wire. Right after another user message (images from view_image, a request the model gave an
+   * empty reply to) it goes into that message instead: some chat templates refuse two user messages in a row. */
+  private pushUser(text: string): { wire: number; appendAt?: number } {
+    const last = this.wire[this.wire.length - 1];
+    if (last?.role !== 'user') {
+      this.wire.push({ role: 'user', content: text });
+      return { wire: this.wire.length - 1 };
+    }
+    const wire = this.wire.length - 1;
+    const content = last.content ?? '';
+    if (Array.isArray(content)) {
+      this.wire[wire] = { ...last, content: [...content, { type: 'text', text }] };
+      return { wire, appendAt: content.length };
+    }
+    this.wire[wire] = { ...last, content: content ? `${content}\n\n${text}` : text };
+    return { wire, appendAt: content.length };
   }
 
   async resume(ctx: RunContext): Promise<void> {
     if (!this.canResume()) return;
-    if (ctx.mode() !== this.announcedMode || this.pendingNotes.length) this.wire.push({ role: 'user', content: this.withNotes('Continue.', ctx.mode()) });
+    if (ctx.mode() !== this.announcedMode || this.pendingNotes.length) {
+      // The notes go out inside the request being continued, and leave the conversation with it on a rewind.
+      const notes = this.pendingNotes;
+      this.pushUser(this.withNotes('Continue.', ctx.mode()));
+      const request = this.transcript[this.requestStart];
+      const start = request && this.turnStarts.get(request.id);
+      if (start && notes.length) start.notes = [...(start.notes ?? []), ...notes];
+    }
     await this.run(ctx);
   }
 
@@ -352,7 +405,7 @@ export class AgentSession {
     // (after compaction, a rewind or a restore): the scratchpad note goes with it then.
     if (this.announcedMode === undefined) notes.push(scratchpadNote(this.env.scratchpad));
     this.announcedMode = mode;
-    notes.push(...this.pendingNotes);
+    notes.push(...this.pendingNotes.map((n) => n.text));
     this.pendingNotes = [];
     return notes.length ? `${notes.join('\n')}\n\n${text}` : text;
   }
@@ -401,7 +454,11 @@ export class AgentSession {
       turns: [...this.turnStarts],
     };
     if (model) record.model = model;
-    if (this.pendingNotes.length) record.notes = [...this.pendingNotes];
+    if (this.pendingNotes.length) {
+      record.notes = this.pendingNotes.map((n) => n.text);
+      record.noteItems = this.pendingNotes.map((n) => n.item);
+    }
+    if (this.queued.length) record.queued = this.queued.map((q) => q.text);
     return record;
   }
 
@@ -411,7 +468,7 @@ export class AgentSession {
     this.wire.splice(0, this.wire.length, ...record.wire);
     this.todos = record.todos ?? [];
     this.todosStale = record.todosStale ?? false;
-    this.pendingNotes = [...(record.notes ?? [])];
+    this.pendingNotes = (record.notes ?? []).map((text, i) => ({ text, item: record.noteItems?.[i] ?? null }));
     this.announcedMode = undefined;
     this.env.checkpoints.restore(record.checkpoints ?? []);
     this.turnStarts.clear();
@@ -444,6 +501,13 @@ export class AgentSession {
       while (at < this.wire.length && this.wire[at]!.role === 'tool') at++;
       this.wire.splice(at, 0, ...missing.map((c) => ({ role: 'tool' as const, tool_call_id: c.id, content: 'Not run: the session was closed before this tool finished.' })));
       for (const [id, start] of this.turnStarts) if (start.wire >= at) this.turnStarts.set(id, { ...start, wire: start.wire + missing.length });
+    }
+    // Saved while the agent worked, with messages it had not delivered yet: they go back to the message box.
+    const queued = record.queued ?? [];
+    if (queued.length) {
+      const one = queued.length === 1;
+      this.pushNotice(`The session closed before your queued message${one ? ' was' : 's were'} delivered, so ${one ? 'it is' : 'they are'} back in the message box.`);
+      this.events.unsent?.(queued.join('\n\n'));
     }
   }
 
@@ -678,6 +742,9 @@ export class AgentSession {
         if (!proceed && !this.queued.length) break;
       }
     } finally {
+      // Read before the run counts as finished (a few file reads, and only for files reverted in an earlier review), so
+      // building the review below needs no file access on the extension host.
+      const writtenBack = ctx.mode() === 'review' ? await this.writtenBackAfterRevert(reviewFrom).catch(() => new Set<string>()) : undefined;
       this.running = false;
       for (const resolve of this.approvals.values()) resolve({ decision: 'deny' });
       for (const resolve of this.questions.values()) resolve(undefined);
@@ -697,7 +764,7 @@ export class AgentSession {
       }
       this.pushSummary();
       if (this.todos.some((t) => t.status !== 'completed')) this.todosStale = true;
-      if (ctx.mode() === 'review') this.pushReview(reviewFrom);
+      if (writtenBack) this.pushReview(reviewFrom, writtenBack);
       this.events.changed();
     }
   }
@@ -721,28 +788,70 @@ export class AgentSession {
     if (summary) this.transcript.push({ id: randomUUID(), kind: 'summary', ts: Date.now(), ...summary });
   }
 
-  private pushReview(from: string | undefined): void {
+  /** Adds the end-of-run review. `writtenBack` (see writtenBackAfterRevert) lists the files reverted in an earlier review
+   * whose content the agent wrote back since. */
+  private pushReview(from: string | undefined, writtenBack: ReadonlySet<string>): void {
     const cpId = from ?? this.runCheckpoint;
     if (!cpId) return;
-    const reviewed = new Set(this.transcript.flatMap((t) => (t.kind === 'review' && t.checkpoint === cpId ? t.files.map((f) => f.absolute) : [])));
-    const changes = this.env.checkpoints.agentChangesSince(cpId).filter((c) => c.action !== 'skip' && !reviewed.has(c.absolute));
+    // A file reviewed once under this checkpoint is offered again only when the agent wrote it after that review (a
+    // Continue, a steering message): the user has not seen that edit. A reverted file is also offered again when the
+    // agent wrote the reverted content back. Reviews saved before 0.7.1 did not record what was written, so their files
+    // count as reviewed.
+    const checkpoints = this.env.checkpoints;
+    const seen = (absolute: string) =>
+      this.transcript.some(
+        (t) =>
+          t.kind === 'review' &&
+          t.checkpoint === cpId &&
+          t.files.some(
+            (f) =>
+              f.absolute === absolute &&
+              (!t.hashed || (f.written === checkpoints.lastWritten(absolute) && !(f.decision === 'reverted' && writtenBack.has(`${absolute}\0${f.written}`)))),
+          ),
+      );
+    const changes = checkpoints.agentChangesSince(cpId).filter((c) => c.action !== 'skip' && !seen(c.absolute));
     if (!changes.length) return;
+    const diffs = this.lastDiffs();
     const files: ReviewFile[] = changes.map((c) => {
       const resolved = this.env.paths.classify(c.absolute);
-      const diffId = this.lastDiffFor(c.absolute);
-      return { absolute: c.absolute, display: resolved.display, action: c.action === 'delete' ? 'added' : 'modified', ...(diffId ? { diffId } : {}) };
+      const diffId = diffs.get(c.absolute);
+      const hash = checkpoints.lastWritten(c.absolute);
+      return {
+        absolute: c.absolute,
+        display: resolved.display,
+        action: c.action === 'delete' ? 'added' : 'modified',
+        ...(diffId ? { diffId } : {}),
+        ...(hash !== undefined ? { written: hash } : {}),
+      };
     });
-    this.transcript.push({ id: randomUUID(), kind: 'review', ts: Date.now(), checkpoint: cpId, files, status: 'open' });
+    this.transcript.push({ id: randomUUID(), kind: 'review', ts: Date.now(), checkpoint: cpId, files, status: 'open', hashed: true });
   }
 
-  private lastDiffFor(absolute: string): string | undefined {
-    for (let i = this.transcript.length - 1; i >= 0; i--) {
-      const t = this.transcript[i]!;
+  /** For files reverted in earlier reviews under `cpId`: which ones the disk now holds the agent's content for again. Read
+   * asynchronously before the run ends, so pushReview itself stays synchronous. */
+  private async writtenBackAfterRevert(cpId: string | undefined): Promise<Set<string>> {
+    const back = new Set<string>();
+    if (!cpId) return back;
+    for (const t of this.transcript) {
+      if (t.kind !== 'review' || t.checkpoint !== cpId || !t.hashed) continue;
+      for (const f of t.files) {
+        const key = `${f.absolute}\0${f.written}`;
+        if (f.decision !== 'reverted' || f.written === undefined || back.has(key)) continue;
+        if ((await contentHash(f.absolute)) === f.written) back.add(key);
+      }
+    }
+    return back;
+  }
+
+  /** Per file (by real path): the diff card of the agent's last finished edit of it. */
+  private lastDiffs(): Map<string, string> {
+    const ids = new Map<string, string>();
+    for (const t of this.transcript) {
       if (t.kind !== 'tool' || !t.diffId || t.status !== 'done') continue;
       const diff = this.env.diffs.get(t.diffId);
-      if (diff && realPath(diff.absolute) === absolute) return t.diffId;
+      if (diff) ids.set(realPath(diff.absolute), t.diffId);
     }
-    return undefined;
+    return ids;
   }
 
   /** `empty` is set when the model sent neither text nor tool calls; `crowded` when the context was nearly full then. */
@@ -1196,6 +1305,11 @@ function waitFor<T>(signal: AbortSignal, onAbort: T, register: (resolve: (value:
       resolve(value);
     });
   });
+}
+
+/** A user message's content cut back to what it was before another was added to it (see pushUser). */
+function cutContent(content: WireMessage['content'], at: number): WireMessage['content'] {
+  return Array.isArray(content) ? content.slice(0, at) : (content ?? '').slice(0, at);
 }
 
 function rewoundNote(text: string): string {

@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import * as path from 'node:path';
+import { describeError, log } from '../../log';
 
 /**
  * Windows has no process groups, and `taskkill /T` walks the tree from a process that is still running. A shell that
@@ -87,14 +88,21 @@ function system32(file: string): string {
   return path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', file);
 }
 
-const SNAPSHOT_SCRIPT =
-  "Get-CimInstance Win32_Process | ForEach-Object { $c = if ($_.CreationDate) { [DateTimeOffset]::new($_.CreationDate).ToUnixTimeMilliseconds() } else { 'x' }; '{0} {1} {2}' -f $_.ProcessId, $_.ParentProcessId, $c }";
+/** Each process as "pid ppid created", with the creation time as a Windows file time (UTC). It calls only a method of a
+ * DateTime and names no type: machines locked down by policy run PowerShell in ConstrainedLanguage mode, which refuses
+ * `[DateTimeOffset]::new(...)`, and the snapshot, so the whole sweep, then quietly did nothing. */
+export const SNAPSHOT_SCRIPT =
+  "Get-CimInstance Win32_Process | ForEach-Object { '{0} {1} {2}' -f $_.ProcessId, $_.ParentProcessId, $(if ($_.CreationDate) { $_.CreationDate.ToFileTimeUtc() } else { 'x' }) }";
+
+/** 1601-01-01 (where Windows file times start) to 1970-01-01, in ms. */
+const FILETIME_EPOCH_MS = 11_644_473_600_000n;
 
 export function parseSnapshot(text: string): ProcessRow[] {
   const rows: ProcessRow[] = [];
   for (const line of text.split(/\r?\n/)) {
-    const m = /^(\d+) (\d+) (-?\d+|x)$/.exec(line.trim());
-    if (m) rows.push({ pid: Number(m[1]), ppid: Number(m[2]), created: m[3] === 'x' ? NaN : Number(m[3]) });
+    const m = /^(\d+) (\d+) (\d+|x)$/.exec(line.trim());
+    // File times count 100-ns intervals, beyond what a Number holds exactly.
+    if (m) rows.push({ pid: Number(m[1]), ppid: Number(m[2]), created: m[3] === 'x' ? NaN : Number(BigInt(m[3]!) / 10_000n - FILETIME_EPOCH_MS) });
   }
   return rows;
 }
@@ -108,8 +116,13 @@ export function snapshotProcesses(timeoutMs = 15_000): Promise<ProcessRow[] | un
       system32(path.join('WindowsPowerShell', 'v1.0', 'powershell.exe')),
       ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', SNAPSHOT_SCRIPT],
       { windowsHide: true, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 },
-      (err, stdout) => {
-        const rows = err ? [] : parseSnapshot(stdout);
+      (err, stdout, stderr) => {
+        // PowerShell can exit non-zero over an error that leaves the list whole (one process that could not be read, for
+        // example), so the rows are used anyway. Only a timeout or a full buffer cuts the list off, and could miss one.
+        const cutOff = !!err && (err.killed || (err as { code?: unknown }).code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER');
+        const rows = cutOff ? [] : parseSnapshot(String(stdout));
+        // Nothing the agent's commands left running can be found or stopped then: say so in the log, not silently.
+        if (!rows.length) log.warn(`Could not list processes, so what the agent's commands left running was not stopped: ${err ? describeError(err) : String(stderr).trim().slice(0, 300) || 'no output'}`);
         resolve(rows.length ? rows : undefined);
       },
     );
