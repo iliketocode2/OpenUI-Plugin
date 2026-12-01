@@ -629,7 +629,7 @@ describe('steering: what the review found', () => {
     await t.session.reviewDecision(review!.id, undefined, 'revert');
     expect(await readFile(path.join(t.workspace, 'a.txt'), 'utf8')).toBe('a0');
 
-    // Found in the final review: a Continue after a steered run reviewed from the steering message's checkpoint and
+    // A Continue after a steered run reviewed from the steering message's checkpoint and
     // offered files the first review already covered.
     t.session.transcript.push({ id: 'pause', kind: 'error', text: 'Paused', ts: Date.now() });
     (t.session.wireMessages() as unknown as { role: string; content: string }[]).push({ role: 'user', content: 'Continue.' });

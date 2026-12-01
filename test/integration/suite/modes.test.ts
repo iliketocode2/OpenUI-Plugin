@@ -119,7 +119,7 @@ describe('OWUI Agent plan mode, diffs and rewind (integration)', () => {
   });
 
   it('gives a /plan task back to the message box when another message starts a run while the mode changes', async () => {
-    // Found in the 0.7.0 review: the second message started the run, and the /plan task was dropped without a trace.
+    // The second message started the run, and the /plan task was dropped without a trace.
     type Listener = { insertText(text: string): void };
     const holder = api.controller as unknown as { listener: Listener | undefined };
     const original = holder.listener!;

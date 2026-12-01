@@ -127,17 +127,25 @@ describe('browser tools in the agent loop', () => {
         { ...call('browser', { action: 'navigate', url: `${base}/moves` }), headersDelayMs: 1500 },
         call('browser', { action: 'navigate', url: `${base}/frame-fragment` }),
         { ...call('browser', { action: 'read_text' }), headersDelayMs: 1500 },
+        // A frame shows the other app, then the agent closes the browser: closing forgets what the page showed.
+        call('browser', { action: 'navigate', url: `${base}/late-frame` }),
+        { ...call('browser', { action: 'close' }), headersDelayMs: 1500 },
+        call('browser', { action: 'read_text' }),
         say('done'),
       );
       await h.session.send('look', h.ctx);
-      const results = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14].map((i) => String(body(i).messages.at(-1)!.content));
-      // Found in the 0.7.0 review: changing only the refused frame's #fragment closed the allowed page.
+      const results = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17].map((i) => String(body(i).messages.at(-1)!.content));
+      // Changing only the refused frame's #fragment closed the allowed page.
       expect(results[13]).toMatch(/allowed page/);
-      // Found in the final review: a frame that redirects is loaded without the request check, so the page is closed
+      expect(results[15]).toMatch(/Browser closed/);
+      expect(results[16]).toMatch(/No page is open/);
+      // The "not loaded" page in the frame is ours: not reported as the app's server failing.
+      expect(results[0]).not.toMatch(/HTTP 403/);
+      // A frame that redirects is loaded without the request check, so the page is closed
       // instead (and nothing it showed is returned).
       expect(results[6]).toMatch(/The page loaded http:\/\/127\.0\.0\.1:\d+ \(in a frame or through a redirect\), which the user has not allowed the browser tool to use, so the page was closed/);
       expect(results[7]).not.toMatch(/OTHER-APP/);
-      // Found in the 0.7.0 review: a frame that loaded between two actions was forgotten before the second one.
+      // A frame that loaded between two actions was forgotten before the second one.
       expect(results[8]).toMatch(/Loaded http:\/\/127\.0\.0\.1:\d+\/late-frame/);
       expect(results[9]).toMatch(/The page loaded http:\/\/127\.0\.0\.1:\d+ \(in a frame or through a redirect\).*the result of read_text was discarded/);
       expect(results[11]).toMatch(/Loaded http:\/\/127\.0\.0\.1:\d+\/moves/);

@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { processTool, runCommandTool, startProcessTool, waitForPattern } from '../../src/tools/shell/tools';
 import { pruneStalePidDirs } from '../../src/tools/shell/processManager';
 import { commandEnv, killTrees } from '../../src/tools/shell/spawn';
@@ -171,19 +171,16 @@ describe('background processes', () => {
 });
 
 describe('processes a command leaves running', () => {
-  /** A script that writes its process ID to a file, then idles: the leftover server in these tests. */
-  async function keeper(name: string): Promise<{ script: string; pidFile: string; pid: () => Promise<number> }> {
+  /** A script that writes its process ID (and its parent's) to a file, then idles: the leftover server in these tests. */
+  async function keeper(name: string): Promise<{ script: string; pidFile: string; pid: () => Promise<number>; ppid: () => Promise<number> }> {
     const script = path.join(env.workspace, `${name}.js`);
     const pidFile = path.join(env.workspace, `${name}.pid`);
-    await writeFile(script, "require('fs').writeFileSync(process.argv[2], String(process.pid)); setInterval(() => {}, 1000);");
-    return {
-      script,
-      pidFile,
-      pid: async () => {
-        for (let i = 0; i < 100 && !existsSync(pidFile); i++) await new Promise((r) => setTimeout(r, 100));
-        return Number(await readFile(pidFile, 'utf8'));
-      },
+    await writeFile(script, "require('fs').writeFileSync(process.argv[2], process.pid + ' ' + process.ppid); setInterval(() => {}, 1000);");
+    const ids = async () => {
+      for (let i = 0; i < 100 && !existsSync(pidFile); i++) await new Promise((r) => setTimeout(r, 100));
+      return (await readFile(pidFile, 'utf8')).split(' ').map(Number);
     };
+    return { script, pidFile, pid: async () => (await ids())[0]!, ppid: async () => (await ids())[1]! };
   }
   const alive = (pid: number) => {
     try {
@@ -212,14 +209,16 @@ describe('processes a command leaves running', () => {
   });
 
   it.skipIf(process.platform !== 'win32')('Windows: does not report "Stopped" when what a command left running cannot be found', async () => {
-    // Found in the 0.7.0 review. cmd → cmd (exits) → server: the server's parent has exited too, so Windows keeps no
-    // record linking it to our shell, and the stop finds nothing to end.
+    // cmd → cmd (exits) → server: the server's parent has exited too, so Windows keeps no record linking it to our
+    // shell, and the stop finds nothing to end.
     const k = await keeper('server-unreachable');
     const r = await env.run(runCommandTool, { command: `start /b "" cmd /c start /b "" ${node} "${k.script}" "${k.pidFile}" & echo parent done`, description: 'Leave a server two levels down', shell: 'cmd' });
     const id = /listed as (run\d+)/.exec(r.content)?.[1];
     expect(id, r.content).toBeDefined();
     const pid = await k.pid();
     try {
+      // While the middle cmd still runs, the stop can reach the server through it: wait until it is gone, as described.
+      expect(await gone(await k.ppid())).toBe(true);
       const stop = await env.run(processTool, { action: 'stop', id: id! });
       expect(stop.isError).toBe(true);
       expect(stop.content).not.toMatch(/^Stopped/);
@@ -232,8 +231,8 @@ describe('processes a command leaves running', () => {
   });
 
   it.skipIf(process.platform !== 'win32')('Windows: the end of the session leaves alone what a finished command started detached', async () => {
-    // Like `start "" https://…` opening the user's browser, or a document opened in its app. Found in the 0.7.0 review:
-    // the sweep force-closed those, with whatever the user had open in them.
+    // Like `start "" https://…` opening the user's browser, or a document opened in its app: force-closing those would
+    // lose whatever the user had open in them.
     const k = await keeper('detached');
     // Started without the shell's output handles, so nothing marks the command as having left something behind.
     const ps = `Start-Process -WindowStyle Hidden -FilePath ${node} -ArgumentList '"${k.script}"','"${k.pidFile}"'`;
@@ -247,6 +246,42 @@ describe('processes a command leaves running', () => {
     } finally {
       process.kill(pid);
     }
+  });
+
+  it('the end of the session leaves alone what an exited start_process started on its own', async () => {
+    // start_process "start http://…" opens the user's browser: the same rule as for run_command.
+    const k = await keeper('started-detached');
+    const win = process.platform === 'win32';
+    const command = win
+      ? `Start-Process -WindowStyle Hidden -FilePath ${node} -ArgumentList '"${k.script}"','"${k.pidFile}"'`
+      : `nohup ${node} "${k.script}" "${k.pidFile}" > /dev/null 2>&1 &`;
+    const r = await env.run(startProcessTool, { command, description: 'Open something', ...(win ? { shell: 'powershell' } : {}) });
+    const id = /Process (p\d+)/.exec(r.content)?.[1];
+    expect(id, r.content).toBeDefined();
+    const pid = await k.pid();
+    try {
+      for (let i = 0; i < 100 && env.processes.get(id!)?.exitCode === undefined; i++) await new Promise((res) => setTimeout(res, 100));
+      expect(env.processes.get(id!)?.exitCode).toBe(0);
+      // Past the grace period, so the entry is settled: nothing held its output.
+      await new Promise((res) => setTimeout(res, 800));
+      expect(env.processes.get(id!)?.lingering).toBe(false);
+      await env.processes.stopAll();
+      expect(alive(pid)).toBe(true);
+    } finally {
+      process.kill(pid);
+    }
+  });
+
+  it('a timeout or cancel in run_command does not wait to confirm the stop', async () => {
+    // Only the process tool reports whether a stop worked; run_command's timeout path would only be slowed by the wait.
+    const released = vi.spyOn(env.processes as unknown as { released: () => Promise<boolean> }, 'released');
+    const r = await env.run(runCommandTool, { command: `${node} -e "setInterval(() => {}, 1000)"`, description: 'Hang', timeout_seconds: 1 });
+    expect(r.content).toMatch(/Timed out after 1s/);
+    expect(released).not.toHaveBeenCalled();
+    const bg = await env.run(startProcessTool, { command: `${node} -e "setInterval(() => {}, 1000)"`, description: 'Idle' });
+    const id = /Process (p\d+)/.exec(bg.content)![1]!;
+    expect((await env.run(processTool, { action: 'stop', id })).content).toBe(`Stopped process ${id}.`);
+    expect(released).toHaveBeenCalled();
   });
 
   it.skipIf(!availableShells().includes('gitbash'))('Git Bash: stops a server put in the background with &', async () => {
@@ -325,7 +360,7 @@ describe('processes a command leaves running', () => {
 
 describe('temporary process-ID folders', () => {
   it('removes the folders of windows that ended without cleaning up, and only those', async () => {
-    // Found in the 0.7.0 review: a crash left owui-agent-pids-* folders in the temporary folder, and nothing removed them.
+    // A crash (no stopAll) leaves the window's owui-agent-pids-* folder behind.
     const root = await mkdtemp(path.join(os.tmpdir(), 'owui-prune-test-'));
     try {
       const exited = spawn(process.execPath, ['-e', ''], { stdio: 'ignore', windowsHide: true });

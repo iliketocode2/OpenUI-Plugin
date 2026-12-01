@@ -42,7 +42,7 @@ describe('treeMembers', () => {
   });
 
   it('trusts a recorded Git Bash ID only for a process our launcher started', () => {
-    // Found in the final review: the agent could overwrite the ID file with a program the user started in the meantime.
+    // The agent could overwrite the ID file with a program the user started in the meantime.
     const rows = [row(50, 7777, T + 3_600_000), row(51, 50, T + 3_600_100)];
     const forged = { pid: 50, startedAt: T, aliveAt: T + 3_600_500, exitedAt: T + 3_700_000, parentPid: 10 };
     expect(treeMembers(rows, [forged], 999)).toEqual([]);
@@ -51,7 +51,7 @@ describe('treeMembers', () => {
   });
 
   it('does not take an orphan created just before the shell started', () => {
-    // Found in the final review: a 2-second margin before the start let a reused ID's earlier child count as ours.
+    // A 2-second margin before the start let a reused ID's earlier child count as ours.
     expect(treeMembers([row(11, 10, T - 1500)], [{ pid: 10, startedAt: T, exitedAt: T + 500 }], 999)).toEqual([]);
     expect(treeMembers([row(11, 10, T + 10)], [{ pid: 10, startedAt: T, exitedAt: T + 500 }], 999)).toEqual([11]);
   });
@@ -95,8 +95,8 @@ describe('the process snapshot', () => {
     );
   const bornAt = Date.now() - process.uptime() * 1000;
 
-  // Found in the 0.7.0 review: machines locked down by policy run PowerShell in ConstrainedLanguage mode, which refused
-  // the snapshot, so nothing the agent's commands left running was ever stopped there.
+  // Machines locked down by policy run PowerShell in ConstrainedLanguage mode: a script it refuses leaves the snapshot
+  // empty, and nothing the agent's commands left running is stopped there.
   it.skipIf(process.platform !== 'win32').each(['FullLanguage', 'ConstrainedLanguage'])('lists this process with its creation time in %s mode', async (mode) => {
     const rows = parseSnapshot(await run(`$ExecutionContext.SessionState.LanguageMode = '${mode}'; ${SNAPSHOT_SCRIPT}`));
     const self = rows.find((r) => r.pid === process.pid);

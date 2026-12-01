@@ -42,10 +42,9 @@ function saveUi(key: string, value: unknown): void {
 
 /**
  * useState that survives the page being reloaded. `key` names the item and the control (`${item.id}:open`). The
- * initial value is not saved, so controls nobody touched take no room. The third value changes the state without
- * saving it, for changes the page makes on its own (a card opening because it needs an answer).
+ * initial value is not saved, so controls nobody touched take no room.
  */
-export function useViewMemory<T>(key: string, initial: () => T): [T, (next: T | ((prev: T) => T)) => void, (next: T) => void] {
+export function useViewMemory<T>(key: string, initial: () => T): [T, (next: T | ((prev: T) => T)) => void] {
   const [value, setValue] = useState<T>(() => {
     const saved = read().ui?.[key];
     return saved === undefined ? initial() : (saved as T);
@@ -58,11 +57,17 @@ export function useViewMemory<T>(key: string, initial: () => T): [T, (next: T | 
     setValue(v);
     saveUi(key, v);
   };
-  const setUnsaved = (next: T) => {
-    current.current = next;
-    setValue(next);
-  };
-  return [value, set, setUnsaved];
+  return [value, set];
+}
+
+/** What was kept for `key`, read once (for a control that keeps its own state and only saves the user's choices). */
+export function recallView<T>(key: string): T | undefined {
+  return read().ui?.[key] as T | undefined;
+}
+
+/** Keeps `value` for `key` without a state of its own (see recallView). */
+export function rememberView(key: string, value: unknown): void {
+  saveUi(key, value);
 }
 
 /** Forgets what was kept for controls once they no longer matter (an approval or question that was settled). */

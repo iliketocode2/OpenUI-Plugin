@@ -166,7 +166,8 @@ export class CheckpointManager {
     );
   }
 
-  private lastWritten(absolute: string): string | null | undefined {
+  /** The hash of what the agent last wrote to the file (null: it deleted it), or undefined if it never wrote it. */
+  lastWritten(absolute: string): string | null | undefined {
     for (let i = this.checkpoints.length - 1; i >= 0; i--) {
       const hash = this.checkpoints[i]!.written.get(absolute);
       if (hash !== undefined) return hash;
@@ -175,7 +176,8 @@ export class CheckpointManager {
   }
 }
 
-async function contentHash(absolute: string): Promise<string | null> {
+/** As the agent's writes are recorded: null when the file does not exist. */
+export async function contentHash(absolute: string): Promise<string | null> {
   try {
     return createHash('sha1').update(await readFile(absolute)).digest('hex');
   } catch {

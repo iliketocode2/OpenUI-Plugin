@@ -1,8 +1,8 @@
 import { mkdir, rm } from 'node:fs/promises';
 import * as path from 'node:path';
-import type { BrowserContext, Frame, Page } from 'playwright-core';
+import type { BrowserContext, Frame, Page, Request } from 'playwright-core';
 import { BlackholeProxy } from '../net/blackhole';
-import { isAllowedBrowserUrl, navigationError, type BrowserPolicy } from './policy';
+import { httpOrigin, isAllowedBrowserUrl, navigationError, type BrowserPolicy } from './policy';
 
 export type BrowserChannel = 'auto' | 'chrome' | 'msedge';
 
@@ -115,6 +115,8 @@ export class BrowserSession {
    * not per address: the same address refused once can still be loaded later through a redirect, which the route never
    * sees. */
   private readonly refused = new WeakMap<Frame, string>();
+  /** Requests answered with our "not loaded" page: its 403 is ours, not a failure of the app's server. */
+  private readonly refusedRequests = new WeakSet<Request>();
   /** Origins not allowed that a frame of the open page showed since it was last closed (see unallowedLoads). */
   private readonly unallowedShown = new Set<string>();
 
@@ -289,8 +291,8 @@ export class BrowserSession {
     await rm(this.opts.profileDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => undefined);
   }
 
-  /** Closes the browser and its proxy and deletes the profile. A browser that does not close in time is left behind:
-   * the next one gets a profile folder of its own, so it never waits for the old one's lock. */
+  /** Closes the browser and its proxy. A browser that does not close in time is left behind: the next one gets a
+   * profile folder of its own, so it never waits for the old one's lock (launch and close delete the old folders). */
   private async teardown(): Promise<void> {
     const ctx = this.context;
     this.context = undefined;
@@ -299,7 +301,6 @@ export class BrowserSession {
     if (ctx) await within(ctx.close(), CLOSE_TIMEOUT_MS, 'Closing the browser').catch(() => undefined);
     await this.proxy?.stop().catch(() => undefined);
     this.proxy = undefined;
-    await rm(this.opts.profileDir, { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined);
   }
 
   private requirePage(): Page {
@@ -330,7 +331,8 @@ export class BrowserSession {
 
   private async launch(): Promise<Page> {
     const pw = await (this.opts.loadPlaywright ?? (() => import('playwright-core')))();
-    await rm(this.opts.profileDir, { recursive: true, force: true }).catch(() => undefined);
+    // Also after a browser that stopped responding was replaced: on Windows it can hold its profile files a moment longer.
+    await rm(this.opts.profileDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }).catch(() => undefined);
     await mkdir(this.opts.profileDir, { recursive: true });
     const channels = this.opts.channel === 'auto' ? ['chrome', 'msedge'] : [this.opts.channel];
     this.proxy = new BlackholeProxy();
@@ -343,7 +345,7 @@ export class BrowserSession {
           channel,
           headless: true,
           args: chromeArgs(this.opts.extraHosts),
-          ...(proxy ? { proxy } : {}),
+          proxy,
           serviceWorkers: 'block',
           acceptDownloads: false,
           viewport: { width: 1280, height: 800 },
@@ -379,6 +381,7 @@ export class BrowserSession {
         const origin = httpOrigin(url);
         if (origin && !this.allowedOrigins.has(origin)) {
           pushCapped(this.logs.notAllowed, url);
+          this.refusedRequests.add(route.request());
           try {
             this.refused.set(route.request().frame(), withoutFragment(url));
           } catch {
@@ -431,7 +434,7 @@ export class BrowserSession {
       if (!/ERR_BLOCKED_BY_CLIENT/.test(reason)) pushCapped(this.logs.failed, `${r.method()} ${r.url()} — ${reason}`);
     });
     page.on('response', (r) => {
-      if (r.status() >= 400) pushCapped(this.logs.failed, `${r.request().method()} ${r.url()} — HTTP ${r.status()}`);
+      if (r.status() >= 400 && !this.refusedRequests.has(r.request())) pushCapped(this.logs.failed, `${r.request().method()} ${r.url()} — HTTP ${r.status()}`);
     });
     return page;
   }
@@ -440,16 +443,6 @@ export class BrowserSession {
 function withoutFragment(url: string): string {
   const hash = url.indexOf('#');
   return hash < 0 ? url : url.slice(0, hash);
-}
-
-/** The origin of an http(s) URL, or undefined for other URLs (about:blank, data:). */
-function httpOrigin(raw: string): string | undefined {
-  try {
-    const u = new URL(raw);
-    return u.protocol === 'http:' || u.protocol === 'https:' ? u.origin : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 const NOT_ALLOWED_PAGE =

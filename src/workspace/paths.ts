@@ -108,9 +108,10 @@ export class PathGuard {
       const agents = realOrNearest(path.join(root, 'AGENTS.md'));
       if (this.within(real, agents) && this.within(agents, real)) return true;
       try {
-        const a = statSync(agents);
-        const b = statSync(real);
-        if (a.isFile() && a.ino !== 0 && a.ino === b.ino && a.dev === b.dev) return true;
+        // As bigints: NTFS file IDs go beyond what a Number holds exactly, and two files could round to the same one.
+        const a = statSync(agents, { bigint: true });
+        const b = statSync(real, { bigint: true });
+        if (a.isFile() && a.ino !== 0n && a.ino === b.ino && a.dev === b.dev) return true;
       } catch {
         // One of them does not exist: not the same file.
       }

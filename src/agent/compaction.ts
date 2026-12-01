@@ -109,9 +109,9 @@ export function cutPoints(wire: WireMessage[]): number[] {
   return points;
 }
 
-/** The note the session adds after tool results when view_image returned images; it is the extension's, not the user's. */
 /** What an old image becomes on the wire (one part for one part, so a rewind's part count stays right). */
 const IMAGE_REMOVED = '[image removed to save context]';
+/** The note the session adds after tool results when view_image returned images; it is the extension's, not the user's. */
 const IMAGES_NOTE = 'Images requested with view_image:';
 
 /**

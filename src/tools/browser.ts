@@ -1,5 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
+import { httpOrigin as originOf } from '../browser/policy';
 import type { BrowserSession } from '../browser/session';
 import { truncateMiddle } from './shell/output';
 import { fail, ok, type Tool, type ToolContext, type ToolResult } from './types';
@@ -18,18 +19,10 @@ interface BrowserArgs {
 
 let shotSeq = 0;
 
-/** The origin of an http(s) URL, or undefined for other URLs (the browser refuses those itself). */
-function originOf(raw: string): string | undefined {
-  try {
-    const u = new URL(raw);
-    return u.protocol === 'http:' || u.protocol === 'https:' ? u.origin : undefined;
-  } catch {
-    return undefined;
-  }
-}
+type Shot = Awaited<ReturnType<BrowserSession['screenshot']>>;
 
-async function screenshot(ctx: ToolContext, fullPage: boolean): Promise<ToolResult> {
-  const shot = await ctx.browser().screenshot(fullPage);
+/** Saves a screenshot and shows it, once the page it shows is known to be allowed (see execute). */
+async function saveScreenshot(ctx: ToolContext, shot: Shot): Promise<ToolResult> {
   await mkdir(ctx.scratchpad, { recursive: true });
   const file = path.join(ctx.scratchpad, `screenshot-${Date.now()}-${++shotSeq}.${shot.mime === 'image/png' ? 'png' : 'jpg'}`);
   await writeFile(file, shot.data);
@@ -83,7 +76,7 @@ export const browserTool: Tool<BrowserArgs> = {
         // Pages (top level or framed) from local origins not allowed yet are not loaded at all.
         b.allowedOrigins = approved;
         // A failed action is checked too: Playwright's error (a timeout's call log) can quote the element it found.
-        let result: ToolResult | undefined;
+        let result: ToolResult | Shot | undefined;
         let error: unknown;
         try {
           result = await act(b);
@@ -93,14 +86,14 @@ export const browserTool: Tool<BrowserArgs> = {
         const discarded = await disallowed(b);
         if (discarded) return discarded;
         if (error !== undefined) throw error;
-        return result!;
+        // A screenshot is written to the scratchpad and shown only now: one of a page that was discarded would stay
+        // there for the agent to open.
+        return 'data' in result! ? saveScreenshot(ctx, result) : result!;
       },
     };
 
     /** Closes the page and says why when it shows an origin the user hasn't allowed; the action's result is dropped. */
     async function disallowed(b: BrowserSession): Promise<ToolResult | undefined> {
-      // A closed browser shows nothing.
-      if (args.action === 'close') return undefined;
       // A redirect is followed without the browser's request check, and a page can move while an action waits for
       // its selector. Whatever the page is now, the agent only gets results from an allowed origin.
       const now = originOf(b.currentUrl() ?? '');
@@ -113,7 +106,7 @@ export const browserTool: Tool<BrowserArgs> = {
       }
       // The same when a frame inside the page (or the page itself, through a redirect) showed such an origin, during
       // this action or before it: its pixels and console output would be in this result.
-      const loaded = b.unallowedLoads?.().find((o) => !approved.has(o));
+      const loaded = b.unallowedLoads().find((o) => !approved.has(o));
       if (loaded) {
         await b.leave();
         ctx.update({ title: `Browser: the page loaded ${loaded} (not allowed)` });
@@ -124,7 +117,7 @@ export const browserTool: Tool<BrowserArgs> = {
       return undefined;
     }
 
-    async function act(b: BrowserSession) {
+    async function act(b: BrowserSession): Promise<ToolResult | Shot> {
       switch (args.action) {
         case 'navigate': {
           if (!args.url) return fail('navigate needs a url.');
@@ -142,7 +135,7 @@ export const browserTool: Tool<BrowserArgs> = {
           return ok(withLogs(ctx, `Loaded ${r.url} (HTTP ${r.status ?? 'unknown'}). Title: ${r.title || '(none)'}`));
         }
         case 'screenshot':
-          return screenshot(ctx, !!args.full_page);
+          return b.screenshot(!!args.full_page);
         case 'read_text': {
           const text = await b.text(args.selector);
           const t = truncateMiddle(text, 12_000);

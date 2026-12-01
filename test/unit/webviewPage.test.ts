@@ -637,7 +637,7 @@ describe('chat view polish', () => {
   });
 
   it('puts the buttons on the complete block, not the cut-off one, when a fence is indented in a list', async () => {
-    // Found in the final review: an indented fence was not counted, so the cut-off index pointed at the wrong block.
+    // An indented fence was not counted, so the cut-off index pointed at the wrong block.
     const text = '1. Step one:\n\n    ```bash\n    npm test\n    ```\n\nThen:\n\n```js\nconst b =';
     await send({ type: 'state', state: viewState([{ id: 'a1', kind: 'assistant', ts: 1, streaming: false, stopped: true, reasoning: '', text }]) });
     await page.waitForSelector('button[data-code-action]');
@@ -646,7 +646,7 @@ describe('chat view polish', () => {
   });
 
   it('opens a card collapsed by the user when its approval arrives while the view is hidden', async () => {
-    // Found in the final review: the saved "collapsed" won over the approval, hiding the diff next to Apply.
+    // The saved "collapsed" won over the approval, hiding the diff next to Apply.
     const running: TranscriptItem = { ...(approval('t7') as ToolCardItem), status: 'running', approval: undefined, input: 'echo hi' };
     await send({ type: 'state', state: viewState([running], true) });
     const head = page.getByRole('button', { name: /Delete the build folder/ });

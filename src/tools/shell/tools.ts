@@ -233,9 +233,9 @@ export const processTool: Tool<ProcessArgs> = {
         const p = ctx.processes.get(args.id);
         if (!p) return fail(`No process with id ${args.id}. Use action "list".`);
         if (args.action === 'stop') {
-          const stopped = await ctx.processes.stop(args.id);
+          const stopped = await ctx.processes.stop(args.id, { confirm: true });
           if (!stopped) {
-            // Found in the 0.7.0 review: "Stopped" was reported although the process was still running and listed.
+            // Said plainly, not "Stopped": the entry stays listed, and the model would otherwise tell the user it is gone.
             ctx.update({ title: `Could not stop ${p.id} (${p.description || p.command})` });
             return fail(
               `Process ${p.id} is still running${p.exitCode === undefined ? '' : ': its shell exited, but a process it left in the background could not be found to stop it (on Windows, one whose own parent has exited too)'}. It stays listed. Tell the user, who can close it themselves (for example, find the process that holds its port).`,

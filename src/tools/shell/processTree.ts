@@ -117,7 +117,10 @@ export function snapshotProcesses(timeoutMs = 15_000): Promise<ProcessRow[] | un
       ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', SNAPSHOT_SCRIPT],
       { windowsHide: true, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 },
       (err, stdout, stderr) => {
-        const rows = err ? [] : parseSnapshot(stdout);
+        // PowerShell can exit non-zero over an error that leaves the list whole (one process that could not be read, for
+        // example), so the rows are used anyway. Only a timeout or a full buffer cuts the list off, and could miss one.
+        const cutOff = !!err && (err.killed || (err as { code?: unknown }).code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER');
+        const rows = cutOff ? [] : parseSnapshot(String(stdout));
         // Nothing the agent's commands left running can be found or stopped then: say so in the log, not silently.
         if (!rows.length) log.warn(`Could not list processes, so what the agent's commands left running was not stopped: ${err ? describeError(err) : String(stderr).trim().slice(0, 300) || 'no output'}`);
         resolve(rows.length ? rows : undefined);

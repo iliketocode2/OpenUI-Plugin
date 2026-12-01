@@ -32,3 +32,13 @@ export function navigationError(raw: string, policy: BrowserPolicy): string | un
   }
   return undefined;
 }
+
+/** The origin of an http(s) URL, or undefined for other URLs (about:blank, data:; the browser refuses the rest itself). */
+export function httpOrigin(raw: string): string | undefined {
+  try {
+    const u = new URL(raw);
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u.origin : undefined;
+  } catch {
+    return undefined;
+  }
+}

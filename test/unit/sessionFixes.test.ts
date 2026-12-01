@@ -5,8 +5,6 @@ import type { WireMessage } from '../../src/owui/types';
 import { createHarness, type Harness, type HarnessOptions } from '../helpers/agent';
 import { MockOwui, sseChunks } from '../mock-owui/server';
 
-// Found in the 0.7.0 review, fixed in 0.7.1.
-
 const KEY = 'sk-session';
 let mock: MockOwui;
 let h: Harness | undefined;
@@ -40,15 +38,25 @@ function pause(t: Harness): void {
   (t.session.wireMessages() as WireMessage[]).push({ role: 'user', content: 'Continue.' });
 }
 
-/** Starts a run that writes `a.txt`, and queues `steer` once the agent works on it. */
-async function steeredRun(t: Harness, steer: string): Promise<void> {
+/** Runs `write a`, with `steer` queued while the model is asked for its first step (`first`, held for 300 ms). The
+ * steering message is delivered before the second request, so what that step writes belongs to its checkpoint. */
+async function steeredRun(t: Harness, steer: string, first: object, ...rest: object[]): Promise<void> {
+  mock.enqueue({ ...first, headersDelayMs: 300 } as Parameters<MockOwui['enqueue']>[0], ...(rest as Parameters<MockOwui['enqueue']>));
   const running = t.session.send('write a', t.ctx);
-  let queued = false;
-  while (!queued) {
-    if (t.session.transcript.some((i) => i.kind === 'tool')) queued = t.session.enqueue(steer);
+  for (let i = 0; mock.chatRequests().length < 1; i++) {
+    if (i > 400) throw new Error('the first request never arrived');
     await new Promise((r) => setTimeout(r, 5));
   }
+  expect(t.session.enqueue(steer)).toBe(true);
   await running;
+}
+
+/** The files the agent changed under a user message's own checkpoint (as saved with the session). */
+function changedUnder(t: Harness, userText: string): string[] {
+  const user = t.session.transcript.find((i) => i.kind === 'user' && i.text === userText);
+  const record = t.session.toRecord('t', undefined, 'review');
+  const cp = record.checkpoints.find((c) => user?.kind === 'user' && c.id === user.checkpoint);
+  return (cp?.originals ?? []).map(([absolute]) => path.basename(absolute)).sort();
 }
 
 describe('Auto-accept with review after Continue', () => {
@@ -85,9 +93,45 @@ describe('Auto-accept with review after Continue', () => {
     await t.session.resume(t.ctx);
     expect(reviewed(t)).toEqual([['a.txt'], ['a.txt']]);
   });
+
+  it('reviews a file again when no write of it was recorded at the first review (the write failed)', async () => {
+    const t = await harness({ mode: 'review', approve: () => ({ decision: 'allow' }) });
+    mock.enqueue(write('a.txt', 'a1'), say('Wrote a.'));
+    await t.session.send('write a', t.ctx);
+    const first = reviews(t)[0]!;
+    // As when the backup was made but the write itself failed (a locked file): the file is listed without a hash.
+    if (first.kind === 'review') delete first.files[0]!.written;
+    await t.session.reviewDecision(first.id, undefined, 'keep');
+
+    pause(t);
+    mock.enqueue(write('a.txt', 'a2'), say('Wrote a.'));
+    await t.session.resume(t.ctx);
+    expect(reviewed(t)).toEqual([['a.txt'], ['a.txt']]);
+  });
 });
 
 describe('notes for the model after a conversation rewind', () => {
+  it('gives back a note that went out with a message the rewind removed, when it is about a message that stays', async () => {
+    const t = await harness({ mode: 'auto', approve: () => ({ decision: 'allow' }) });
+    mock.enqueue(write('a.txt', 'a1'), say('one done'), say('two done'), say('three done'));
+    await t.session.send('one', t.ctx);
+    await t.session.send('two', t.ctx);
+    const users = t.session.transcript.filter((i) => i.kind === 'user');
+    await t.session.rewind(users[0]!.id, 'code');
+    // The note goes out with "three", and "three" is then rewound.
+    await t.session.send('three', t.ctx);
+    expect(text(body(mock.chatRequests().length - 1).messages.at(-1))).toMatch(/rewound the workspace files to the state before the message "one"/);
+    const three = t.session.transcript.filter((i) => i.kind === 'user').at(-1)!;
+    // Saved and reopened in between: the delivered notes are kept with the session.
+    t.session.restore(JSON.parse(JSON.stringify(t.session.toRecord('t', undefined, 'auto'))));
+    await t.session.rewind(three.id, 'conversation');
+    mock.enqueue(say('four done'));
+    await t.session.send('four', t.ctx);
+    const last = text(body(mock.chatRequests().length - 1).messages.at(-1));
+    expect(last).toMatch(/rewound the workspace files to the state before the message "one"/);
+    expect(last).toMatch(/four$/);
+  });
+
   it('keeps the note of a code-only rewind of an earlier message that stays in the conversation', async () => {
     const t = await harness({ mode: 'auto', approve: () => ({ decision: 'allow' }) });
     mock.enqueue(write('a.txt', 'a1'), say('one done'), say('two done'), say('three done'));
@@ -181,8 +225,11 @@ describe('queued messages and reopened sessions', () => {
 
   it('reviews a Continue after reopening from the request, not from the steering message', async () => {
     const t = await harness({ mode: 'review', approve: () => ({ decision: 'allow' }) });
-    mock.enqueue(write('a.txt', 'a1'), write('b.txt', 'b1'), say('Wrote both.'));
-    await steeredRun(t, 'also write b');
+    await steeredRun(t, 'also write b', write('a.txt', 'a1'), write('b.txt', 'b1'), say('Wrote both.'));
+    // b.txt was written after the steering message, under its checkpoint: a review from that checkpoint alone would
+    // miss a.txt.
+    expect(changedUnder(t, 'write a')).toEqual(['a.txt']);
+    expect(changedUnder(t, 'also write b')).toEqual(['b.txt']);
     expect(reviewed(t)).toEqual([['a.txt', 'b.txt']]);
     await t.session.reviewDecision(reviews(t)[0]!.id, undefined, 'keep');
 

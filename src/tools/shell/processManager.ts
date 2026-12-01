@@ -1,12 +1,12 @@
 import type { ChildProcess } from 'node:child_process';
-import { createWriteStream, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { createWriteStream, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import type { Readable } from 'node:stream';
 import { probeLoopbackPort } from '../../net/loopback';
 import { OutputBuffer, OutputDecoder } from './output';
 import type { ShellSpec } from './shells';
-import { killTrees, spawnShell, type KillTarget } from './spawn';
+import { killTrees, processExists, spawnShell, type KillTarget } from './spawn';
 
 export interface ManagedProcess {
   id: string;
@@ -76,13 +76,10 @@ export class ProcessManager {
   private finished: KillTarget[] = [];
   private seq = 0;
   private foregroundSeq = 0;
-  /** Holds the files Git Bash writes its Windows process ID to; created when first needed. */
+  /** Holds the files Git Bash writes its Windows process ID to: a temporary folder of this window's own (not the
+   * scratchpad, where the agent could forge one), created when first needed and removed by stopAll. */
   private winpidDir: string | undefined;
   private stopping: Promise<void> | undefined;
-
-  /** `stateDir`: a folder of the session's own (its scratchpad) for small bookkeeping files; a temporary folder,
-   * removed by stopAll, otherwise. */
-  constructor(private readonly stateDir?: string) {}
 
   start(shell: ShellSpec, command: string, cwd: string, description: string, opts: StartOptions = {}): ManagedProcess {
     const id = opts.foreground ? `run${++this.foregroundSeq}` : `p${++this.seq}`;
@@ -250,16 +247,27 @@ export class ProcessManager {
     });
   }
 
-  /** Stops the process and everything it started, also after its shell exited (see killTrees). False when its shell, or
-   * something it left holding its output, is still running afterwards: one Windows cannot trace back to the shell
-   * (its parent exited too), for example. */
-  async stop(id: string): Promise<boolean> {
+  /** Stops the process and everything it started, also after its shell exited (see killTrees). With `confirm` (the
+   * process tool, which reports the result), it also waits for what held the output to let go, and returns false when
+   * the shell or such a process is still running: one Windows cannot trace back to the shell (its parent exited too),
+   * for example. Without it (a timeout or cancel in run_command), it returns as soon as the kill is done. */
+  async stop(id: string, { confirm = false }: { confirm?: boolean } = {}): Promise<boolean> {
     const entry = this.procs.get(id);
     if (!entry) return false;
     await this.kill([entry]);
+    if (!confirm) return true;
     if (entry.exitCode === undefined) return false;
-    // What held the output closes it as it exits, which takes a moment after the kill.
-    await Promise.race([entry.closed, new Promise((r) => setTimeout(r, STOP_CLOSE_WAIT_MS).unref())]);
+    if (await this.released(entry)) return true;
+    // Still held: the snapshot may have failed or missed it (a busy machine). One more try, on this failure path only.
+    await this.kill([entry]);
+    return this.released(entry);
+  }
+
+  /** Whether nothing holds the output any more, waiting a moment: what held it closes it as it exits after the kill. */
+  private async released(entry: Entry): Promise<boolean> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([entry.closed, new Promise((r) => (timer = setTimeout(r, STOP_CLOSE_WAIT_MS)))]);
+    clearTimeout(timer);
     return !entry.lingering;
   }
 
@@ -284,10 +292,12 @@ export class ProcessManager {
   }
 
   /** Stops every process the agent started in this session, and whatever they left running. A second call while one
-   * runs (closing VS Code right after a new session) waits for the same one instead of finding nothing to stop. */
+   * runs (closing VS Code right after a new session) waits for the same one instead of finding nothing to stop.
+   * A process whose shell exited is swept only if something it left held the output, as for finished commands (see
+   * finished): what it started on its own (start_process "start http://…" opening the user's browser) is left alone. */
   stopAll(): Promise<void> {
     this.stopping ??= (async () => {
-      const entries = [...this.procs.values()];
+      const entries = [...this.procs.values()].filter((e) => e.exitCode === undefined || e.lingered);
       const finished = this.finished;
       this.procs.clear();
       this.finished = [];
@@ -295,7 +305,7 @@ export class ProcessManager {
         await this.kill(entries, finished);
       } finally {
         this.stopping = undefined;
-        if (this.winpidDir && !this.stateDir) {
+        if (this.winpidDir) {
           try {
             rmSync(this.winpidDir, { recursive: true, force: true });
           } catch {
@@ -330,17 +340,12 @@ export class ProcessManager {
   private winpidPath(id: string): string | undefined {
     try {
       if (!this.winpidDir) {
-        if (this.stateDir) {
-          this.winpidDir = path.join(this.stateDir, '.pids');
-          mkdirSync(this.winpidDir, { recursive: true });
-        } else {
-          if (!prunedPidDirs) {
-            prunedPidDirs = true;
-            pruneStalePidDirs();
-          }
-          // Named after this process, so a later one can tell when it is gone (see pruneStalePidDirs).
-          this.winpidDir = mkdtempSync(path.join(tmpdir(), `${PID_DIR_PREFIX}${process.pid}-`));
+        if (!prunedPidDirs) {
+          prunedPidDirs = true;
+          pruneStalePidDirs();
         }
+        // Named after this process, so a later one can tell when it is gone (see pruneStalePidDirs).
+        this.winpidDir = mkdtempSync(path.join(tmpdir(), `${PID_DIR_PREFIX}${process.pid}-`));
       }
       return path.join(this.winpidDir, `${id}.winpid`);
     } catch {
@@ -364,6 +369,8 @@ export class ProcessManager {
 }
 
 const PID_DIR_PREFIX = 'owui-agent-pids-';
+/** owui-agent-pids-<owner pid>-<mkdtemp's 6 characters>; folders made before 0.7.1 have no owner. */
+const PID_DIR = new RegExp(`^${PID_DIR_PREFIX}(?:(\\d+)-)?[A-Za-z0-9]{6}$`);
 const DAY_MS = 24 * 60 * 60 * 1000;
 let prunedPidDirs = false;
 
@@ -381,7 +388,7 @@ export function pruneStalePidDirs(root = tmpdir(), now = Date.now()): void {
     return;
   }
   for (const name of names) {
-    const m = new RegExp(`^${PID_DIR_PREFIX}(?:(\\d+)-)?[A-Za-z0-9]{6}$`).exec(name);
+    const m = PID_DIR.exec(name);
     if (!m) continue;
     const dir = path.join(root, name);
     try {
@@ -394,16 +401,6 @@ export function pruneStalePidDirs(root = tmpdir(), now = Date.now()): void {
     } catch {
       // In use, or already gone.
     }
-  }
-}
-
-/** A process with this ID exists (possibly another one that reused it, which only keeps a folder longer). */
-function processExists(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === 'EPERM';
   }
 }
 

@@ -142,7 +142,7 @@ describe('PathGuard', () => {
   });
 
   it("does not treat an AGENTS.md in the scratchpad as instructions, unless it is the workspace's", async () => {
-    // Found in the 0.7.0 review: writing <scratchpad>/AGENTS.md asked for approval, though no session loads it.
+    // Writing <scratchpad>/AGENTS.md asked for approval, though no session loads it.
     const scratchAgents = path.join(scratch, 'notes', 'AGENTS.md');
     expect(guard.resolve(scratchAgents)).toMatchObject({ zone: 'scratchpad', control: false });
     expect(guard.resolve(scratchAgents).instructions).toBeUndefined();

@@ -112,7 +112,8 @@ export async function killTrees(targets: KillTarget[], { graceMs = 2000, snapsho
   await Promise.race([exited, sleep(500)]);
 }
 
-function processExists(pid: number): boolean {
+/** A process with this ID exists (possibly another one that reused it). */
+export function processExists(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;

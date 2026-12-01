@@ -6,6 +6,7 @@ import { readFileTool } from '../../src/tools/fs/read';
 import { globTool, grepTool } from '../../src/tools/fs/search';
 import { editFileTool, writeFileTool } from '../../src/tools/fs/write';
 import { todoWriteTool, viewImageTool, askUserTool } from '../../src/tools/interactive';
+import { realPath } from '../../src/workspace/paths';
 import { createToolEnv, testRipgrep, type TestEnv } from '../helpers/toolContext';
 
 let env: TestEnv;
@@ -85,7 +86,7 @@ describe('write_file', () => {
   });
 
   it('tells the model nothing about a file that needs approval until the user approves the write', async () => {
-    // Found in the 0.7.0 review: prepare runs before approval, and its errors said whether an outside path is a folder
+    // Prepare runs before approval, and its errors said whether an outside path is a folder
     // or a file that is not UTF-8.
     const dir = path.join(env.scratchpad, '..', `owui-outside-dir-${Date.now()}`);
     const legacy = path.join(env.scratchpad, '..', `owui-outside-legacy-${Date.now()}.txt`);
@@ -113,6 +114,33 @@ describe('write_file', () => {
       await rm(dir, { recursive: true, force: true });
       await rm(legacy, { force: true });
     }
+  });
+
+  it('edit_file quotes an outside file once the user approved reading it, without sending the model back to read_file', async () => {
+    const file = path.join(env.scratchpad, '..', `owui-outside-edit-${Date.now()}.txt`);
+    await writeFile(file, 'alpha\nbeta\n');
+    try {
+      const refused = (await editFileTool.prepare({ path: file, old_string: 'gamma', new_string: 'delta' }, env.ctx)) as { content?: string };
+      expect(refused.content).toMatch(/read it first with read_file/);
+      env.ctx.approvedReads!.add(realPath(file));
+      const r = (await editFileTool.prepare({ path: file, old_string: 'gamma', new_string: 'delta' }, env.ctx)) as { content?: string };
+      expect(r.content).toMatch(/old_string was not found[\s\S]*Current content:[\s\S]*alpha/);
+      expect(r.content).not.toMatch(/needs the user's approval/);
+    } finally {
+      await rm(file, { force: true });
+    }
+  });
+
+  it('says on the approval card that a guarded write will fail when an editor has unsaved changes to the file', async () => {
+    const file = path.join(env.workspace, '.env');
+    await writeFile(file, 'A=1\n');
+    env.ctx.hasUnsavedChanges = (absolute) => absolute === file;
+    type Prepared = { content?: string; card?: { title: string }; execute(): Promise<{ content: string; isError?: boolean }> };
+    const prepared = (await writeFileTool.prepare({ path: '.env', content: 'A=2\n' }, env.ctx)) as Prepared;
+    expect(prepared.content).toBeUndefined();
+    expect(prepared.card!.title).toBe('Write .env — will fail: it has unsaved changes in an editor');
+    expect((await prepared.execute()).content).toMatch(/unsaved changes/);
+    expect(await readFile(file, 'utf8')).toBe('A=1\n');
   });
 
   // The user can edit or create the file while the approval is open; overwriting it would lose that work silently.
