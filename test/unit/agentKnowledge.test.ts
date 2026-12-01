@@ -3,7 +3,7 @@ import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { SUMMARY_PREFIX } from '../../src/agent/compaction';
 import type { RunContext } from '../../src/agent/session';
-import { measurePrompt, outputReserve, tokensFor } from '../../src/owui/tokens';
+import { measurePrompt, outputReserve, preflight, tokensFor } from '../../src/owui/tokens';
 import type { ToolDefinition, WireMessage } from '../../src/owui/types';
 import { createHarness, tools, type Harness, type HarnessOptions } from '../helpers/agent';
 import { MockOwui, sseChunks } from '../mock-owui/server';
@@ -181,21 +181,47 @@ describe('automatic compaction', () => {
       mock.enqueue(say(longAnswer(i)));
       await t.session.send(`question ${i}`, t.ctx);
     }
-    // Sized from the conversation so far, so the next request is "nearly full" (80% of the usable context, counting
-    // the instructions and tools) but under automatic compaction (80% of what is left for the conversation): halfway
-    // between the two, whatever the size of the instructions.
-    const base = await promptTokens(t);
-    const conversation = tokensFor(measurePrompt([...t.session.wireMessages(), { role: 'user', content: 'question 3' }]));
-    await leaveForConversation(t, Math.ceil((conversation + 0.1 * base) / 0.8));
+    // The next request must be "nearly full" (the session's preflight says so) but under automatic compaction (80% of
+    // what the context leaves for the conversation). The size is found with the session's own measures of the exact
+    // request it will send, and taken from the middle of the sizes that qualify. Approximating the two thresholds by
+    // hand left a margin small enough that on macOS (longer temporary paths in the instructions) the test failed.
+    const { system, defs } = await (t.session as unknown as WithPrompt).prompt(t.ctx);
+    const next: WireMessage[] = [...t.session.wireMessages(), { role: 'user', content: 'question 3' }];
+    const request = tokensFor(measurePrompt([{ role: 'system', content: system }, ...next], defs));
+    const instructions = tokensFor(measurePrompt([{ role: 'system', content: system }], defs));
+    const conversation = tokensFor(measurePrompt(next));
+    const qualifies = (size: number) =>
+      preflight(request, size, outputReserve(size)).kind === 'near' && conversation < (size - outputReserve(size) - instructions) * 0.8;
+    const sizes: number[] = [];
+    for (let size = 2048; size <= 65_536; size++) if (qualifies(size)) sizes.push(size);
+    expect(sizes.length, 'no context size is nearly full yet under automatic compaction').toBeGreaterThan(100);
+    t.ctx.model.contextSize = sizes[Math.floor(sizes.length / 2)]!;
     const before = mock.chatRequests().length;
-    mock.enqueue(say(''), say('- Goal: answer questions\n- State: three answers given'), say('final answer'));
+    // How many summary requests compaction makes depends on the budget (older messages go in chunks sized from it), and
+    // the budget on the length of the paths in the instructions; on macOS it was two. So summary requests are answered
+    // by what they ask, and only the agent's own requests take the queue.
+    const isSummary = (b: unknown) => /compress the history of a coding session/.test(String((b as { messages: WireMessage[] }).messages[0]!.content));
+    mock.answer((b) => (isSummary(b) ? say('- Goal: answer questions\n- State: three answers given') : undefined));
+    mock.enqueue(say(''), say('final answer'));
     await t.session.send('question 3', t.ctx);
-    // The empty reply, then the summary request (no tools), then the same question again on the compacted wire.
-    expect(mock.chatRequests().length - before).toBe(3);
+    // The empty reply, then the summary request(s) (no tools), then the same question again on the compacted wire.
+    const sent = mock.chatRequests().slice(before).map((r) => r.body);
+    const what = () =>
+      JSON.stringify({
+        contextSize: t.ctx.model.contextSize,
+        sizes: [sizes[0], sizes.at(-1)],
+        requests: sent.map((b) => String((b as { messages: WireMessage[] }).messages[0]!.content).slice(0, 40)),
+        notices: t.session.transcript.filter((x) => x.kind === 'notice' || x.kind === 'warning' || x.kind === 'error').map((x) => ('text' in x ? x.text.slice(0, 120) : '')),
+      });
+    expect(sent.length, what()).toBeGreaterThanOrEqual(3);
+    expect(sent.slice(1, -1).every(isSummary), what()).toBe(true);
+    expect(mock.pending(), what()).toBe(0);
     expect(body(before).tools).toBeDefined();
-    expect(String(body(before + 1).messages[0]!.content)).toMatch(/compress the history of a coding session/);
-    expect(String(body(before + 2).messages[1]!.content).startsWith(SUMMARY_PREFIX)).toBe(true);
-    expect(String(body(before + 2).messages.at(-1)!.content)).toContain('question 3');
+    expect(isSummary(body(before))).toBe(false);
+    const retry = body(mock.chatRequests().length - 1);
+    expect(isSummary(retry)).toBe(false);
+    expect(String(retry.messages[1]!.content).startsWith(SUMMARY_PREFIX)).toBe(true);
+    expect(String(retry.messages.at(-1)!.content)).toContain('question 3');
     const notices = t.session.transcript.filter((x) => x.kind === 'notice').map((x) => x.text);
     expect(notices).toContainEqual(expect.stringMatching(/empty reply with the context nearly full\. Compacting/));
     expect(notices).toContainEqual(expect.stringMatching(/^Compacted the conversation: summarized/));
