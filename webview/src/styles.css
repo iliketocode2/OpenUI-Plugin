@@ -1173,3 +1173,39 @@ button.context:hover:not(:disabled) {
 .reply-stats {
   font-size: 0.85em;
 }
+
+/* Copy and Insert at cursor on a finished answer's code blocks: a small bar at the top right, reachable by keyboard
+   (they are real buttons). Not part of a text selection, so selecting the code with the mouse copies only the code. */
+.code-actions {
+  position: sticky;
+  left: 100%;
+  float: right;
+  display: inline-flex;
+  gap: 4px;
+  margin: -4px -4px 4px 8px;
+  user-select: none;
+}
+
+.code-lang {
+  user-select: none;
+}
+
+.code-action {
+  font: inherit;
+  font-size: 0.8em;
+  padding: 1px 6px;
+  border: 1px solid var(--vscode-button-border, var(--vscode-widget-border, transparent));
+  border-radius: 2px;
+  color: var(--vscode-button-secondaryForeground);
+  background: var(--vscode-button-secondaryBackground);
+  cursor: pointer;
+}
+
+.code-action:hover {
+  background: var(--vscode-button-secondaryHoverBackground);
+}
+
+.code-action:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: 1px;
+}

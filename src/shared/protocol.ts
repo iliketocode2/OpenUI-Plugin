@@ -231,6 +231,8 @@ export type FromWebview =
   | { type: 'review'; id: string; absolute?: string; decision: 'keep' | 'revert' }
   | { type: 'openLink'; href: string }
   | { type: 'copyText'; text: string }
+  /** Insert at cursor on a code block: put the text in the active editor, replacing its selection. */
+  | { type: 'insertCode'; text: string }
   | { type: 'listHistory'; query: string }
   | { type: 'resumeSession'; id: string }
   | { type: 'renameSession'; id: string }

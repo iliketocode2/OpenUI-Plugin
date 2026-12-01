@@ -1,15 +1,18 @@
-import { useState } from 'preact/hooks';
 import type { TodoItem, TranscriptItem } from '../../src/shared/protocol';
 import { post, returnFocusToComposer } from './api';
+import { forgetViewMemory, useViewMemory } from './viewMemory';
 
 type QuestionItem = Extract<TranscriptItem, { kind: 'question' }>;
 
 const OTHER = '\u0000other';
 
 export function QuestionCard({ item }: { item: QuestionItem }) {
-  const [selected, setSelected] = useState<string[][]>(() => item.questions.map(() => []));
-  const [other, setOther] = useState<string[]>(() => item.questions.map(() => ''));
+  // Choices made so far survive the view being hidden and shown again, so a half-answered question is not lost.
+  const [selected, setSelected] = useViewMemory<string[][]>(`${item.id}:selected`, () => item.questions.map(() => []));
+  const [other, setOther] = useViewMemory<string[]>(`${item.id}:other`, () => item.questions.map(() => ''));
   if (item.status !== 'open') {
+    // Answered or canceled: what was chosen so far no longer matters.
+    forgetViewMemory(`${item.id}:selected`, `${item.id}:other`);
     return (
       <div class="question question-done">
         {item.questions.map((q, i) => (
@@ -34,6 +37,7 @@ export function QuestionCard({ item }: { item: QuestionItem }) {
         e.preventDefault();
         if (complete) {
           post({ type: 'answer', id: item.id, answers });
+          forgetViewMemory(`${item.id}:selected`, `${item.id}:other`);
           returnFocusToComposer();
         }
       }}

@@ -1,11 +1,13 @@
 import { render, type RefObject } from 'preact';
+import { memo } from 'preact/compat';
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'preact/hooks';
 import { isCommand } from '../../src/shared/commands';
 import { SOVEREIGNTY_NOTICE } from '../../src/shared/notice';
 import type { AgentMode, HistoryEntry, QueuedMessage, ToWebview, TranscriptItem, ViewState } from '../../src/shared/protocol';
-import { post, vscode } from './api';
-import { renderMarkdown } from './markdown';
+import { post } from './api';
+import { codeOf, renderMarkdown } from './markdown';
 import { clock, extensionNow, replyProgress, setExtensionClock } from './progress';
+import { loadState, notePageState, saveState } from './viewMemory';
 import { HistoryPanel } from './History';
 import { ReviewCard, RewindControl } from './Review';
 import { SummaryCard } from './Summary';
@@ -38,6 +40,8 @@ function App() {
 
   // Times in the state come from the extension's clock, which can differ from this view's (see progress.ts).
   setExtensionClock(state?.now);
+  // What the page found when it (re)loaded is not new to the user (see Approval's focus).
+  if (state) notePageState(state.transcript);
   const busy = state?.busy ?? false;
   const prevBusy = useRef(busy);
   const busyRef = useRef(busy);
@@ -386,7 +390,9 @@ function time(ts: number): string {
   return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
-function Item({ item, busy, warming }: { item: TranscriptItem; busy: boolean; warming: boolean }) {
+/** Unchanged items keep their identity in the state (see reducer), so while a reply streams only that reply re-renders,
+ * not every earlier message, tool card and diff of a long session. */
+const Item = memo(function Item({ item, busy, warming }: { item: TranscriptItem; busy: boolean; warming: boolean }) {
   switch (item.kind) {
     case 'user':
       return (
@@ -458,10 +464,12 @@ function Item({ item, busy, warming }: { item: TranscriptItem; busy: boolean; wa
         </div>
       );
   }
-}
+});
 
 function AssistantItem({ item, warming }: { item: Extract<TranscriptItem, { kind: 'assistant' }>; warming: boolean }) {
-  const html = useMemo(() => renderMarkdown(item.text), [item.text]);
+  // While streaming, the whole answer would be parsed again for every chunk (every 40 ms), which grows with its length.
+  const shown = useThrottled(item.text, item.streaming ? MARKDOWN_STREAM_MS : 0);
+  const html = useMemo(() => renderMarkdown(shown, { codeActions: !item.streaming }), [shown, item.streaming]);
   const thinking = item.streaming && !item.text;
   // A once-a-second tick while the reply streams, for the clock and the rate.
   const [now, setNow] = useState(() => extensionNow());
@@ -505,7 +513,7 @@ function AssistantItem({ item, warming }: { item: Extract<TranscriptItem, { kind
           </span>
         </div>
       )}
-      {item.text && <div class="msg-body markdown" dangerouslySetInnerHTML={{ __html: html }} />}
+      {item.text && <div class="msg-body markdown" onClick={onCodeAction} dangerouslySetInnerHTML={{ __html: html }} />}
       {item.interrupted && <div class="interrupted">{item.interrupted}</div>}
     </article>
   );
@@ -565,11 +573,11 @@ function Composer({
   inputRef: RefObject<HTMLTextAreaElement>;
   insertRef: RefObject<(text: string) => void>;
 }) {
-  const saved = useMemo(() => (vscode.getState() as { draft?: string; sent?: string[] } | undefined) ?? {}, []);
+  const saved = useMemo(() => loadState(), []);
   const [text, setText] = useState(saved.draft ?? '');
   const [sent, setSent] = useState<string[]>(() => (Array.isArray(saved.sent) ? saved.sent.filter((s) => typeof s === 'string') : []));
   const recall = useRef<Recall>(IDLE);
-  useEffect(() => vscode.setState({ draft: text, sent }), [text, sent]);
+  useEffect(() => saveState({ draft: text, sent }), [text, sent]);
   // Messages sent from this view, then any older ones in the open conversation (after a resume, for example).
   const entries = useMemo(() => pastMessages.reduceRight((acc, m) => (acc.includes(m) ? acc : [...acc, m]), sent), [sent, pastMessages]);
   insertRef.current = (insert: string) => {
@@ -710,3 +718,52 @@ function Composer({
 }
 
 render(<App />, document.getElementById('root')!);
+
+/** How often a streaming answer's Markdown is rendered again. */
+const MARKDOWN_STREAM_MS = 150;
+
+/** `value`, updated at most every `ms` (immediately when `ms` is 0, as for a finished answer). */
+function useThrottled<T>(value: T, ms: number): T {
+  const [shown, setShown] = useState(value);
+  const last = useRef(0);
+  useEffect(() => {
+    if (ms <= 0) {
+      setShown(value);
+      return undefined;
+    }
+    const wait = Math.max(0, last.current + ms - Date.now());
+    const timer = setTimeout(() => {
+      last.current = Date.now();
+      setShown(value);
+    }, wait);
+    return () => clearTimeout(timer);
+  }, [value, ms]);
+  return ms <= 0 ? value : shown;
+}
+
+/** Copy and Insert at cursor on a code block of an answer (see renderMarkdown). The buttons are part of the rendered
+ * HTML, so one handler on the message serves them all. */
+function onCodeAction(e: MouseEvent): void {
+  const button = (e.target as Element | null)?.closest('button[data-code-action]');
+  if (!button) return;
+  const code = codeOf(button);
+  if (!code) return;
+  const action = button.getAttribute('data-code-action');
+  // Insert moves to the editor, which shows the result (or VS Code says why it could not); only Copy needs a word here.
+  if (action === 'insert') {
+    post({ type: 'insertCode', text: code });
+    return;
+  }
+  if (action !== 'copy') return;
+  post({ type: 'copyText', text: code });
+  // Brief confirmation on the button itself, for screen readers too (the accessible name is what they read).
+  const label = button.textContent;
+  const name = button.getAttribute('aria-label');
+  button.textContent = 'Copied';
+  button.setAttribute('aria-label', 'Copied');
+  setTimeout(() => {
+    if (!button.isConnected) return;
+    button.textContent = label;
+    if (name) button.setAttribute('aria-label', name);
+  }, 1500);
+}

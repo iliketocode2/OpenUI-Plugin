@@ -69,7 +69,15 @@ beforeEach(async () => {
   await page.addInitScript(() => {
     const w = window as unknown as { posted: unknown[]; acquireVsCodeApi: () => unknown };
     w.posted = [];
-    w.acquireVsCodeApi = () => ({ postMessage: (m: unknown) => w.posted.push(m), getState: () => undefined, setState: () => undefined });
+    // Like VS Code's webview state, kept while the view is hidden and the page thrown away (here: across a reload).
+    w.acquireVsCodeApi = () => ({
+      postMessage: (m: unknown) => w.posted.push(m),
+      getState: () => {
+        const saved = sessionStorage.getItem('vscode-state');
+        return saved ? JSON.parse(saved) : undefined;
+      },
+      setState: (v: unknown) => sessionStorage.setItem('vscode-state', JSON.stringify(v)),
+    });
   });
   await page.goto(`${origin}/`);
   await page.waitForFunction(() => (window as unknown as { posted: { type: string }[] }).posted.some((m) => m.type === 'ready'));
@@ -109,6 +117,7 @@ async function posted(type?: string): Promise<{ type: string; [k: string]: unkno
   return type ? all.filter((m) => m.type === type) : all;
 }
 
+type ToolCardItem = Extract<TranscriptItem, { kind: 'tool' }>;
 const approval = (id: string): TranscriptItem => ({
   id,
   kind: 'tool',
@@ -501,5 +510,129 @@ describe('steering while the agent works', () => {
     expect(await posted('send')).toEqual([]);
     expect(await page.textContent('.composer .hint')).toBe('Commands work once the agent stops');
     expect(await page.getByRole('button', { name: 'Queue', exact: true }).isDisabled()).toBe(true);
+  });
+});
+
+describe('chat view polish', () => {
+  /** What VS Code does when the view is hidden and shown again: a fresh page, the same saved state, the state again. */
+  async function hideAndShow(state: ViewState): Promise<void> {
+    await page.reload();
+    await page.waitForFunction(() => (window as unknown as { posted: { type: string }[] }).posted.some((m) => m.type === 'ready'));
+    await send({ type: 'state', state });
+  }
+  const question: TranscriptItem = {
+    id: 'q1',
+    kind: 'question',
+    ts: 3,
+    status: 'open',
+    questions: [
+      { question: 'Which database?', options: ['Postgres', 'SQLite'] },
+      { question: 'Anything else?' },
+    ],
+  };
+  const finishedTool: TranscriptItem = { id: 't9', kind: 'tool', ts: 1, tool: 'run_command', title: 'Run the tests', status: 'done', output: 'all 12 passed' };
+
+  it('keeps a half-answered question, a reason being typed for a denial and expanded cards through hiding the view', async () => {
+    const state = viewState([finishedTool, approval('t1'), question], true);
+    await send({ type: 'state', state });
+    await page.getByRole('button', { name: /Run the tests/ }).click();
+    await page.getByLabel('SQLite').check();
+    await page.getByPlaceholder('Your answer').fill('use migrations');
+    await page.getByRole('button', { name: 'Deny with feedback…' }).click();
+    await page.getByPlaceholder('Tell the agent what to do instead').fill('use the clean script instead');
+
+    await hideAndShow(state);
+    await page.waitForSelector('.question');
+    expect(await page.getByLabel('SQLite').isChecked()).toBe(true);
+    expect(await page.getByPlaceholder('Your answer').inputValue()).toBe('use migrations');
+    expect(await page.getByPlaceholder('Tell the agent what to do instead').inputValue()).toBe('use the clean script instead');
+    expect(await page.getByRole('button', { name: /Run the tests/ }).getAttribute('aria-expanded')).toBe('true');
+    expect(await page.textContent('.tool-body')).toContain('all 12 passed');
+
+    // Once answered, what was kept for them is dropped.
+    await page.getByRole('button', { name: 'Send and deny' }).click();
+    await page.getByRole('button', { name: 'Answer' }).click();
+    const kept = await page.evaluate(() => JSON.parse(sessionStorage.getItem('vscode-state') ?? '{}').ui ?? {});
+    expect(Object.keys(kept).sort()).toEqual(['t9:open']);
+  });
+
+  it('does not move the keyboard to Allow for a request that was already open when the view is shown again', async () => {
+    await send({ type: 'state', state: viewState([], true) });
+    await hideAndShow(viewState([approval('t4')], true));
+    await page.waitForSelector('.approval');
+    // Give the focus effect its chance, then check it did not take focus: one keypress would approve it unread.
+    await page.waitForTimeout(200);
+    expect(await page.evaluate(() => document.activeElement?.textContent?.trim())).not.toBe('Allow');
+    await page.keyboard.press('Enter');
+    expect(await posted('approve')).toEqual([]);
+    // A request that arrives after that is new, and takes focus as before.
+    const other: TranscriptItem = { ...(approval('t5') as ToolCardItem), title: 'Install the dependencies', input: 'npm install' };
+    await send({ type: 'state', state: viewState([approval('t4'), other], true) });
+    await expect.poll(() => page.evaluate(() => document.activeElement?.closest('.tool')?.querySelector('.tool-title')?.textContent)).toBe('Install the dependencies');
+    expect(await page.evaluate(() => document.activeElement?.textContent?.trim())).toBe('Allow');
+  });
+
+  it('lets a request that arrives after the view is shown again take focus, also on a card that was already there', async () => {
+    // Found in review: a card still preparing when the view reloaded counted as "already open" when its request came.
+    const preparing: TranscriptItem = { ...(approval('t6') as ToolCardItem), status: 'pending', approval: undefined };
+    await send({ type: 'state', state: viewState([], true) });
+    await hideAndShow(viewState([preparing], true));
+    await page.waitForSelector('.tool');
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await send({ type: 'state', state: viewState([approval('t6')], true) });
+    await expect.poll(() => page.evaluate(() => document.activeElement?.textContent?.trim())).toBe('Allow');
+  });
+
+  it('shows streamed text as it arrives, and the whole answer when it ends, while earlier items stay as they are', async () => {
+    const earlier: TranscriptItem = { id: 'a0', kind: 'assistant', ts: 1, streaming: false, reasoning: '', text: 'An **earlier** answer.' };
+    const live: TranscriptItem = { id: 'a1', kind: 'assistant', ts: 2, streaming: true, reasoning: '', text: '' };
+    await send({ type: 'state', state: viewState([earlier, live], true) });
+    await page.waitForSelector('.msg-body');
+    const earlierNode = await page.evaluateHandle(() => document.querySelector('.msg-body'));
+    for (let i = 0; i < 30; i++) await send({ type: 'delta', id: 'a1', kind: 'content', text: `word${i} ` });
+    // Throttled, but never stuck: the last piece shows within the throttle interval, while still streaming.
+    await expect.poll(() => page.locator('.msg-assistant').nth(1).locator('.msg-body').textContent(), { timeout: 2000 }).toContain('word29');
+    await send({ type: 'state', state: viewState([earlier, { ...live, streaming: false, text: `${Array.from({ length: 30 }, (_, i) => `word${i}`).join(' ')} **done**` }]) });
+    await expect.poll(() => page.locator('.msg-assistant').nth(1).locator('strong').textContent()).toBe('done');
+    // The earlier answer's element was left alone.
+    expect(await page.evaluate((n) => n === document.querySelector('.msg-body'), earlierNode)).toBe(true);
+  });
+
+  it('offers Copy and Insert at cursor on the code blocks of a finished answer, and only on those', async () => {
+    const answer = (streaming: boolean): TranscriptItem => ({
+      id: 'a1',
+      kind: 'assistant',
+      ts: 1,
+      streaming,
+      reasoning: '',
+      text: 'Run this:\n\n```ts\nconst x = 1 < 2;\nconsole.log(x);\n```\n\nNot a button: <button data-code-action="insert">Insert</button>',
+    });
+    await send({ type: 'state', state: viewState([answer(true)], true) });
+    await page.waitForSelector('pre.code');
+    expect(await page.locator('button[data-code-action]').count()).toBe(0);
+    await send({ type: 'state', state: viewState([answer(false)]) });
+    await page.waitForSelector('button[data-code-action]');
+    // Only the renderer's own two buttons: the model's <button> stays text.
+    expect(await page.locator('button[data-code-action]').count()).toBe(2);
+    expect(await page.textContent('.msg-body')).toContain('<button data-code-action="insert">Insert</button>');
+    // Names start with the visible label and say which code; the trailing line break of the block is left out.
+    await page.getByRole('button', { name: 'Copy ts code' }).click();
+    await page.getByRole('button', { name: 'Insert at cursor: ts code, into the editor' }).click();
+    expect(await posted('copyText')).toEqual([{ type: 'copyText', text: 'const x = 1 < 2;\nconsole.log(x);' }]);
+    expect(await posted('insertCode')).toEqual([{ type: 'insertCode', text: 'const x = 1 < 2;\nconsole.log(x);' }]);
+    // Copy confirms, also to screen readers; Insert moves to the editor, which shows the result.
+    const copy = page.locator('button[data-code-action="copy"]');
+    expect(await copy.textContent()).toBe('Copied');
+    expect(await copy.getAttribute('aria-label')).toBe('Copied');
+    expect(await page.locator('button[data-code-action="insert"]').textContent()).toBe('Insert at cursor');
+  });
+
+  it('offers no code buttons on an empty block or on a block the answer was cut off in', async () => {
+    const answer = (text: string): TranscriptItem => ({ id: 'a1', kind: 'assistant', ts: 1, streaming: false, stopped: true, reasoning: '', text });
+    await send({ type: 'state', state: viewState([answer('Empty:\n\n```\n```\n\nFull:\n\n```py\nprint(1)\n```\n\nCut off:\n\n```js\nconst half = ')]) });
+    await page.waitForSelector('button[data-code-action]');
+    // Only the complete, non-empty Python block.
+    expect(await page.locator('button[data-code-action]').count()).toBe(2);
+    expect(await page.locator('button[data-code-action="copy"]').getAttribute('aria-label')).toBe('Copy py code');
   });
 });
