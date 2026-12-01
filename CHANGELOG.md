@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.1 — 2026-12-01
 
 - **Playwright 1.65.1** drives the browser tool (it was 1.63.0). The browser still gets every Chrome feature Playwright 1.65 turns off, along with the extension's own privacy list.
 - **Review after Continue covers new edits.** In "Auto-accept with review", a file you kept or reverted that the agent changes again after **Continue** is offered for review again. Before, it was skipped.
