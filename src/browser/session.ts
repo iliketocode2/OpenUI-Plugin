@@ -12,7 +12,7 @@ export interface BrowserOptions extends BrowserPolicy {
   loadPlaywright?: () => Promise<typeof import('playwright-core')>;
 }
 
-/** The features Playwright disables itself (playwright-core 1.63, src/server/chromium/chromiumSwitches.ts). Chrome
+/** The features Playwright disables itself (playwright-core 1.65, src/server/chromium/chromiumSwitches.ts). Chrome
  * keeps only the last --disable-features it is given, so ours would otherwise replace Playwright's list, and without
  * AvoidUnnecessaryBeforeUnloadCheckSync page.close() can hang (playwright#14047), which hung the Linux CI.
  * test/unit/browserArgs.test.ts fails when an upgraded Playwright disables a feature missing here. */
@@ -20,6 +20,8 @@ export const PLAYWRIGHT_DISABLED_FEATURES = [
   'AvoidUnnecessaryBeforeUnloadCheckSync', 'DestroyProfileOnBrowserClose', 'DialMediaRouteProvider', 'GlobalMediaControls', 'HttpsUpgrades',
   'LensOverlay', 'MediaRouter', 'PaintHolding', 'ThirdPartyStoragePartitioning', 'BlockOriginHeaderModificationOnRedirect', 'Translate',
   'AutoDeElevate', 'OptimizationHints', 'msForceBrowserSignIn', 'msEdgeUpdateLaunchServicesPreferredVersion',
+  'HttpsFirstBalancedModeAutoEnable', 'AvoidCorsURLLoaderRestartOnRedirect', 'TcpPortRandomizationWin', 'AimEnabled', 'PreconnectToSearch',
+  'SkipListAccountsWithoutGaiaCookies',
 ];
 
 /** Background features that would contact Google or Microsoft. The proxy refuses that traffic anyway; this keeps the
