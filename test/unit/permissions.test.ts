@@ -36,6 +36,14 @@ describe('permission policy', () => {
     }
   });
 
+  it('always asks before changing AGENTS.md, which later sessions load as instructions, even in auto mode', () => {
+    for (const mode of ['ask', 'auto', 'review'] as const) {
+      const d = decide({ mode, allowlist: [], access: { kind: 'write', paths: [{ ...p('workspace', 'AGENTS.md'), control: true, instructions: true }] } });
+      expect(d.kind, mode).toBe('ask');
+      expect(d.kind === 'ask' && d.request.warnings.join(' ')).toMatch(/This is AGENTS\.md\. Later sessions load it as project instructions/);
+    }
+  });
+
   it('allows scratchpad writes in every mode', () => {
     expect(decide({ mode: 'ask', allowlist: [], access: { kind: 'write', paths: [p('scratchpad')] } }).kind).toBe('allow');
   });

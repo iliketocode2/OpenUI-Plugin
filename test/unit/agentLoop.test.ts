@@ -490,3 +490,253 @@ describe('agent loop (models without tool support)', () => {
     expect(t.session.transcript.some((i) => i.kind === 'assistant')).toBe(false);
   });
 });
+
+describe('steering while the agent works (queued messages)', () => {
+  const STEER = /^\[The user sent this while you were working\. Take it into account from now on; it may change or replace the task\.\]\n\n/;
+  const users = (t: Harness) => t.session.transcript.filter((i) => i.kind === 'user');
+
+  it('delivers a message sent during a step before the next model request, as a new request with its own Rewind', async () => {
+    let queuedOnce = false;
+    const t = await harness({
+      mode: 'ask',
+      approve: () => {
+        // The user types while the approval is open, then allows the write.
+        if (!queuedOnce) expect(t.session.enqueue('use tabs, not spaces')).toBe(true);
+        queuedOnce = true;
+        return { decision: 'allow' };
+      },
+    });
+    mock.enqueue(call('', { name: 'write_file', arguments: { path: 'a.txt', content: 'x' } }), say('Done, with tabs.'));
+    await t.session.send('write a.txt', t.ctx);
+    expect(mock.chatRequests()).toHaveLength(2);
+    const second = body(1).messages;
+    // After the tool result, before the model's next reply.
+    expect(second.at(-2)!.role).toBe('tool');
+    expect(second.at(-1)).toMatchObject({ role: 'user' });
+    expect(String(second.at(-1)!.content)).toMatch(STEER);
+    expect(String(second.at(-1)!.content)).toMatch(/use tabs, not spaces$/);
+    const [first, steer] = users(t);
+    expect(steer).toMatchObject({ text: 'use tabs, not spaces' });
+    const checkpointOf = (i: typeof first) => (i?.kind === 'user' ? i.checkpoint : undefined);
+    expect(checkpointOf(steer)).toBeTruthy();
+    expect(checkpointOf(steer)).not.toBe(checkpointOf(first));
+    // The first request's run summary (the file it wrote) comes before the steering message.
+    const items = t.session.transcript;
+    const firstSummary = items.findIndex((i) => i.kind === 'summary');
+    expect(firstSummary).toBeGreaterThan(-1);
+    expect(firstSummary).toBeLessThan(items.indexOf(steer!));
+    expect(t.session.queued).toEqual([]);
+  });
+
+  it('continues with a message queued while the model writes its final answer', async () => {
+    const t = await harness();
+    mock.enqueue({ kind: 'sse', chunks: sseChunks({ content: 'All done.' }), headersDelayMs: 300 }, say('Added the tests too.'));
+    const running = t.session.send('fix the bug', t.ctx);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(t.session.enqueue('also add a test')).toBe(true);
+    await running;
+    expect(mock.chatRequests()).toHaveLength(2);
+    expect(String(body(1).messages.at(-1)!.content)).toMatch(/also add a test$/);
+    expect(users(t).map((u) => u.kind === 'user' && u.text)).toEqual(['fix the bug', 'also add a test']);
+    expect(t.session.transcript.filter((i) => i.kind === 'assistant').map((a) => a.kind === 'assistant' && a.text)).toEqual(['All done.', 'Added the tests too.']);
+  });
+
+  it('joins several queued messages into one request, and a denial without feedback no longer ends the run', async () => {
+    const t = await harness({
+      mode: 'ask',
+      approve: () => {
+        t.session.enqueue('not that file');
+        t.session.enqueue('edit b.txt instead');
+        return { decision: 'deny' };
+      },
+    });
+    mock.enqueue(call('', { name: 'write_file', arguments: { path: 'a.txt', content: 'x' } }), say('OK, b.txt it is.'));
+    await t.session.send('change a file', t.ctx);
+    expect(mock.chatRequests()).toHaveLength(2);
+    expect(String(body(1).messages.at(-1)!.content)).toMatch(/not that file\n\nedit b\.txt instead$/);
+    expect(users(t)).toHaveLength(2);
+  });
+
+  it('restarts the step limit for the new instructions', async () => {
+    const t = await harness({ mode: 'auto', maxIterations: 1, approve: () => ({ decision: 'allow' }) });
+    mock.enqueue(
+      { kind: 'sse', chunks: sseChunks({ content: '', toolCalls: [{ name: 'list_dir', arguments: { path: '.' } }] }), headersDelayMs: 300 },
+      say('Listed, and here is the summary you asked for.'),
+    );
+    const running = t.session.send('look around', t.ctx);
+    await new Promise((r) => setTimeout(r, 50));
+    t.session.enqueue('then summarize');
+    await running;
+    expect(t.session.transcript.some((i) => i.kind === 'error' && /Paused after 1 steps/.test(i.text))).toBe(false);
+    expect(mock.chatRequests()).toHaveLength(2);
+  });
+
+  it('gives queued messages back when the run is stopped before they are delivered', async () => {
+    const t = await harness();
+    mock.enqueue({ kind: 'sse', chunks: sseChunks({ content: 'slow' }), headersDelayMs: 2000 });
+    const running = t.session.send('do something slow', t.ctx);
+    await new Promise((r) => setTimeout(r, 50));
+    t.session.enqueue('first thought');
+    t.session.enqueue('second thought');
+    t.session.stop();
+    await running;
+    expect(t.unsent).toEqual(['first thought\n\nsecond thought']);
+    expect(t.session.queued).toEqual([]);
+    expect(t.session.transcript.some((i) => i.kind === 'notice' && /queued messages were delivered, so they are back in the message box/.test(i.text))).toBe(true);
+    expect(users(t)).toHaveLength(1);
+  });
+
+  it('takes a queued message back, and queues nothing when no run is going', async () => {
+    const t = await harness();
+    expect(t.session.enqueue('nothing is running')).toBe(false);
+    mock.enqueue({ kind: 'sse', chunks: sseChunks({ content: 'done' }), headersDelayMs: 300 });
+    const running = t.session.send('go', t.ctx);
+    await new Promise((r) => setTimeout(r, 50));
+    t.session.enqueue('never mind');
+    const id = t.session.queued[0]!.id;
+    expect(t.session.unqueue(id)).toBe('never mind');
+    expect(t.session.unqueue(id)).toBeUndefined();
+    await running;
+    expect(mock.chatRequests()).toHaveLength(1);
+    expect(t.unsent).toEqual([]);
+  });
+});
+
+describe('steering: what the review found', () => {
+  it('reviews every file the run changed, also those changed before a steering message, and reverts to before the run', async () => {
+    let queued = false;
+    const t = await harness({
+      mode: 'review',
+      approve: () => ({ decision: 'allow' }),
+    });
+    await writeFile(path.join(t.workspace, 'a.txt'), 'a0');
+    mock.enqueue(
+      call('', { name: 'write_file', arguments: { path: 'a.txt', content: 'a1' } }),
+      call('', { name: 'write_file', arguments: { path: 'b.txt', content: 'b1' } }),
+      say('Wrote both.'),
+    );
+    // The user steers while the first write runs (review mode applies it without asking, so queue on the first change).
+    const changed = t.session.transcript;
+    const running = t.session.send('write a', t.ctx);
+    while (!queued) {
+      if (changed.some((i) => i.kind === 'tool')) queued = t.session.enqueue('also write b');
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    await running;
+    expect(t.session.transcript.filter((i) => i.kind === 'user')).toHaveLength(2);
+    const review = t.session.transcript.find((i) => i.kind === 'review');
+    expect(review?.kind === 'review' && review.files.map((f) => f.display).sort()).toEqual(['a.txt', 'b.txt']);
+    await t.session.reviewDecision(review!.id, undefined, 'revert');
+    expect(await readFile(path.join(t.workspace, 'a.txt'), 'utf8')).toBe('a0');
+
+    // Found in the final review: a Continue after a steered run reviewed from the steering message's checkpoint and
+    // offered files the first review already covered.
+    t.session.transcript.push({ id: 'pause', kind: 'error', text: 'Paused', ts: Date.now() });
+    (t.session.wireMessages() as unknown as { role: string; content: string }[]).push({ role: 'user', content: 'Continue.' });
+    mock.enqueue(say('Nothing more to do.'));
+    await t.session.resume(t.ctx);
+    expect(t.session.transcript.filter((i) => i.kind === 'review')).toHaveLength(1);
+  });
+
+  it('rewinds a steering message like any other, and Continue afterwards works on the request before it', async () => {
+    let queuedOnce = false;
+    const t = await harness({
+      mode: 'auto',
+      maxIterations: 1,
+      approve: () => ({ decision: 'allow' }),
+    });
+    mock.enqueue({ kind: 'sse', chunks: sseChunks({ content: '', toolCalls: [{ name: 'write_file', arguments: { path: 'a.txt', content: 'a' } }] }), headersDelayMs: 200 }, say('noted'));
+    const running = t.session.send('write a', t.ctx);
+    while (!queuedOnce) {
+      queuedOnce = t.session.enqueue('and then stop');
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    await running;
+    const steer = t.session.transcript.filter((i) => i.kind === 'user').at(-1)!;
+    expect(steer.kind === 'user' && steer.text).toBe('and then stop');
+    const back = await t.session.rewind(steer.id, 'conversation');
+    expect(back?.text).toBe('and then stop');
+    expect(t.session.wireMessages().at(-1)!.role).toBe('tool');
+    expect(t.session.canResume()).toBe(true);
+    mock.enqueue(say('continued'));
+    await t.session.resume(t.ctx);
+    const summary = t.session.transcript.filter((i) => i.kind === 'summary').at(-1);
+    expect(summary?.kind === 'summary' && summary.files.map((f) => f.display)).toEqual(['a.txt']);
+  });
+
+  it('treats a message queued during an empty-reply retry as the next try', async () => {
+    const t = await harness();
+    mock.enqueue(say(''), { kind: 'sse', chunks: sseChunks({ content: '' }), headersDelayMs: 200 }, say('answered the queued question'));
+    const running = t.session.send('first', t.ctx);
+    // Queue while the retry is waiting for its (empty) reply.
+    while (mock.chatRequests().length < 2) await new Promise((r) => setTimeout(r, 5));
+    t.session.enqueue('try this instead');
+    await running;
+    expect(t.session.transcript.some((i) => i.kind === 'warning' && /empty reply again/.test(i.text))).toBe(false);
+    expect(String(body(2).messages.at(-1)!.content)).toMatch(/try this instead$/);
+  });
+});
+
+describe('live progress of model replies', () => {
+  it('records when the request went out, when the first response came and ended, and the tokens involved', async () => {
+    const t = await harness();
+    mock.enqueue({ kind: 'sse', chunks: sseChunks({ content: 'Here you go.', usage: { prompt_tokens: 4000, completion_tokens: 42 } }), headersDelayMs: 200 }, say('no usage this time'));
+    await t.session.send('hello', t.ctx);
+    const [first] = t.session.transcript.filter((i) => i.kind === 'assistant');
+    if (first?.kind !== 'assistant') throw new Error('no reply');
+    expect(first.promptTokens).toBeGreaterThan(1000);
+    expect(first.firstAt! - first.ts).toBeGreaterThanOrEqual(150);
+    expect(first.endedAt!).toBeGreaterThanOrEqual(first.firstAt!);
+    expect(first.outputTokens).toBe(42);
+    await t.session.send('again', t.ctx);
+    const second = t.session.transcript.filter((i) => i.kind === 'assistant').at(-1)!;
+    // Without usage the view estimates the rate from the text.
+    expect(second.kind === 'assistant' && second.outputTokens).toBeUndefined();
+    expect(second.kind === 'assistant' && second.endedAt).toBeTruthy();
+  });
+});
+
+describe('live progress: what the review found', () => {
+  it('records tool-call progress while the model writes a call, and clears it on a retry', async () => {
+    const t = await harness({ mode: 'auto' });
+    const seen: { name?: string; chars?: number }[] = [];
+    const watch = setInterval(() => {
+      const a = t.session.transcript.find((i) => i.kind === 'assistant' && i.streaming);
+      if (a?.kind === 'assistant' && a.toolChars) seen.push({ name: a.toolName, chars: a.toolChars });
+    }, 5);
+    try {
+      // The call arrives in pieces, slowly, as a long write_file would.
+      mock.enqueue(
+        { kind: 'sse', chunks: sseChunks({ content: '', toolCalls: [{ name: 'write_file', arguments: { path: 'a.txt', content: 'x'.repeat(2000) } }], pieces: 8 }), delayMs: 40 },
+        say('written'),
+      );
+      await t.session.send('write a long file', t.ctx);
+    } finally {
+      clearInterval(watch);
+    }
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen[0]!.name).toBe('write_file');
+  });
+
+  it('times a reply from its successful attempt, and ends a stopped one', async () => {
+    const t = await harness({ maxRetries: 1 });
+    mock.enqueue({ kind: 'sse', chunks: sseChunks({ content: 'partial partial partial', pieces: 3 }), dropAfter: 2, delayMs: 20 }, { kind: 'sse', chunks: sseChunks({ content: 'recovered' }), headersDelayMs: 100 });
+    await t.session.send('flaky', t.ctx);
+    const a = t.session.transcript.find((i) => i.kind === 'assistant');
+    if (a?.kind !== 'assistant') throw new Error('no reply');
+    expect(a.text).toBe('recovered');
+    // The first response of the attempt that succeeded, not of the dropped one.
+    expect(a.firstAt! - a.ts).toBeGreaterThanOrEqual(100);
+
+    mock.enqueue({ kind: 'sse', chunks: sseChunks({ content: 'slow' }), headersDelayMs: 2000 });
+    const running = t.session.send('slow', t.ctx);
+    await new Promise((r) => setTimeout(r, 100));
+    t.session.stop();
+    await running;
+    const stopped = t.session.transcript.filter((i) => i.kind === 'assistant').at(-1);
+    // A stopped reply stays, marked stopped, with its end time.
+    expect(stopped).toMatchObject({ stopped: true, streaming: false });
+    expect(stopped?.kind === 'assistant' && stopped.endedAt! >= stopped.ts).toBe(true);
+    expect(stopped?.kind === 'assistant' && stopped.firstAt).toBeUndefined();
+  });
+});

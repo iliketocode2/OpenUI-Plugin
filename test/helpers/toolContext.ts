@@ -77,6 +77,7 @@ export async function createToolEnv(
     beforeWrite: async () => undefined,
     skills: [],
     workspaceDirCreated: (dir) => createdDirs.push(dir),
+    approvedReads: new Set(),
     browser: () => (browser ??= new BrowserSession({ profileDir: path.join(scratchpad, '.browser-profile'), channel: 'auto', extraHosts: [] })),
     web: new OwuiWeb(new Egress(() => opts.baseUrl ?? 'http://127.0.0.1:9'), async () => opts.apiKey ?? 'sk-test'),
   };

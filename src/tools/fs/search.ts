@@ -99,8 +99,9 @@ export const grepTool: Tool<GrepArgs> = {
         if (args.ignore_case) rgArgs.push('--ignore-case');
         if (args.context && output === 'content') rgArgs.push('--context', String(args.context));
         if (args.glob) rgArgs.push('--glob', args.glob);
-        // Later globs win, so these exclusions hold even when the model's glob names a secrets file.
-        if (!isFile) for (const g of SENSITIVE_GLOBS) rgArgs.push('--glob', `!${g}`);
+        // Later globs win, so these exclusions hold even when the model's glob names a secrets file. Case-insensitive
+        // (--iglob), as isSensitivePath is: .ENV, Secrets.json or server.PEM were searched without asking.
+        if (!isFile) for (const g of SENSITIVE_GLOBS) rgArgs.push('--iglob', `!${g}`);
         rgArgs.push('--regexp', args.pattern);
         if (isFile) rgArgs.push(path.basename(target.absolute));
         const r = await runRipgrep(ctx.ripgrep, rgArgs, cwd, ctx.signal);

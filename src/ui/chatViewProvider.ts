@@ -44,6 +44,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         this.schedule();
       },
       history: (entries, query) => this.postWhenReady({ type: 'history', entries, query }),
+      insertText: (text) => this.postWhenReady({ type: 'insertText', text }),
     });
   }
 
@@ -110,6 +111,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         return;
       case 'stop':
         this.controller.stop();
+        return;
+      case 'unqueue':
+        this.controller.unqueue(String(m.id), m.edit === true);
         return;
       case 'retry':
       case 'continue':
@@ -186,6 +190,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       case 'copyText':
         if (typeof m.text === 'string') await vscode.env.clipboard.writeText(m.text);
         return;
+      case 'insertCode':
+        if (typeof m.text === 'string') await insertAtCursor(m.text);
+        return;
     }
   }
 
@@ -249,3 +256,31 @@ async function openLinkWithConsent(href: string): Promise<void> {
   );
   if (choice === 'Open') await vscode.env.openExternal(uri);
 }
+
+/** Puts a code block from an answer where the user's cursor is, replacing what is selected there, and shows the editor.
+ * The chat is a side view, so the editor the user was last in stays the active one. Undo removes it. */
+export async function insertAtCursor(text: string): Promise<void> {
+  // Only the editor the user was last in: never another one that happens to be visible, which would put the code
+  // wherever its cursor was left. And only a real file or a new untitled one, not the Output panel, a diff or a preview.
+  const editor = vscode.window.activeTextEditor;
+  if (!editor || !INSERTABLE_SCHEMES.has(editor.document.uri.scheme)) {
+    void vscode.window.showInformationMessage('Click in the file where the code should go, then use Insert at cursor again.');
+    return;
+  }
+  try {
+    // At the main cursor only, replacing what is selected there: other cursors and selections may be left from before.
+    const sel = editor.selection;
+    const done = await editor.edit((b) => b.replace(sel, text));
+    if (!done) {
+      void vscode.window.showWarningMessage('The code could not be inserted (the file may be read-only).');
+      return;
+    }
+    await vscode.window.showTextDocument(editor.document, { viewColumn: editor.viewColumn, preserveFocus: false });
+  } catch (e) {
+    void vscode.window.showWarningMessage(`The code could not be inserted: ${(e as Error).message}`);
+  }
+}
+
+/** Documents Insert at cursor may change: files on disk (also remote ones, which the extension sees as files) and
+ * new untitled documents. */
+const INSERTABLE_SCHEMES = new Set(['file', 'untitled', 'vscode-remote']);

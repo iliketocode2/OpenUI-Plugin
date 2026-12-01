@@ -64,6 +64,9 @@ export interface ToolContext {
   browser(): BrowserSession;
   /** Local origins the user allowed the browser tool to use in this session. */
   browserOrigins?: Set<string>;
+  /** Files outside the workspace, or holding secrets, that read_file has read in this session (so with the user's
+   * approval), by real path. edit_file looks into such a file only after that. */
+  approvedReads?: Set<string>;
   web: OwuiWeb;
 }
 
@@ -73,8 +76,8 @@ export type Access =
   | { kind: 'write'; paths: ResolvedPath[] }
   | { kind: 'command'; command: string; cwd: ResolvedPath; background: boolean }
   | { kind: 'web'; action: 'search' | 'fetch'; value: string }
-  /** The browser tool is about to open or act on a local origin (scheme, host and port) the user hasn't allowed yet. */
-  | { kind: 'browser'; origin: string; action: 'open' | 'interact' };
+  /** The browser tool is about to open, act on or read a local origin (scheme, host and port) the user hasn't allowed yet. */
+  | { kind: 'browser'; origin: string; action: 'open' | 'interact' | 'read' };
 
 export interface FilePreview {
   absolute: string;

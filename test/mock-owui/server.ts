@@ -33,6 +33,7 @@ export class MockOwui {
   readonly requests: RecordedRequest[] = [];
   private readonly replies: MockReply[] = [];
   private readonly routes = new Map<string, MockReply>();
+  private answerer: ((body: unknown) => MockReply | undefined) | undefined;
   private server: http.Server | undefined;
   private readonly sockets = new Set<import('node:net').Socket>();
   baseUrl = '';
@@ -49,8 +50,22 @@ export class MockOwui {
     return this;
   }
 
+  /** Answers the chat requests `fn` returns a reply for (in place of the queue), for requests whose number a test cannot
+   * know in advance, such as one per summary chunk. Cleared by `reset`. */
+  answer(fn: ((body: unknown) => MockReply | undefined) | undefined): this {
+    this.answerer = fn;
+    return this;
+  }
+
   pending(): number {
     return this.replies.length;
+  }
+
+  /** Forgets the requests seen and the replies not yet used, so one test's script can never answer the next test. */
+  reset(): void {
+    this.requests.length = 0;
+    this.replies.length = 0;
+    this.answerer = undefined;
   }
 
   chatRequests(): RecordedRequest[] {
@@ -100,7 +115,7 @@ export class MockOwui {
       return this.reply(res, { kind: 'json', body: this.opts.models ?? { data: [{ id: 'mock-model', name: 'Mock Model', owned_by: 'ollama' }] } });
     }
     if (path === '/api/chat/completions' && req.method === 'POST') {
-      const next = this.replies.shift();
+      const next = this.answerer?.(body) ?? this.replies.shift();
       if (!next) return this.reply(res, { kind: 'json', status: 500, body: { detail: 'mock: no scripted reply left' } });
       return this.reply(res, next);
     }
@@ -148,8 +163,10 @@ export class MockOwui {
   }
 }
 
+/** Unref'd: a scripted delay still waiting when a test ends (a reply the client stopped waiting for) must not keep
+ * the test process alive. */
 function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  return new Promise((resolve) => setTimeout(resolve, ms).unref());
 }
 
 let seq = 0;

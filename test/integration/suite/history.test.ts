@@ -38,6 +38,15 @@ describe('OWUI Agent history (integration)', () => {
     await mock?.stop();
   });
 
+  beforeEach(() => mock.reset());
+
+  afterEach(function () {
+    // A reply this test scripted but never used means the test did not do what it set up. Checked only after a test
+    // that passed: a failing test leaves replies by nature, and a failing hook would skip the rest of the suite.
+    // (beforeEach clears them, so they can never answer the next test either way.)
+    if (this.currentTest?.state === 'passed') assert.equal(mock.pending(), 0, 'the test left scripted replies unused');
+  });
+
   it('saves sessions, searches them, resumes without reordering and keeps titles separate', async () => {
     api.controller.newSession();
     mock.enqueue({ kind: 'sse', chunks: sseChunks({ content: 'Answer about Slack webhooks' }) });
@@ -66,7 +75,8 @@ describe('OWUI Agent history (integration)', () => {
     await api.controller.resumeSession(first);
     assert.equal(api.controller.viewState().sessionId, first);
     assert.equal(api.controller.viewState().transcript.filter((t) => t.kind === 'user').length, 1);
-    await new Promise((r) => setTimeout(r, 1800));
+    // Save whatever opening it would save, then check it did not move.
+    await api.controller.flush();
     list = await history();
     assert.deepEqual(list.slice(0, 2).map((e) => e.id), [second, first], 'opening a session must not move it to the top');
 
@@ -88,7 +98,8 @@ describe('OWUI Agent history (integration)', () => {
     const id = api.controller.viewState().sessionId;
     await api.controller.flush();
     await api.controller.deleteSession(id);
-    await new Promise((r) => setTimeout(r, 1800));
+    // Anything still scheduled to be saved is saved now, so a deleted session that came back would show.
+    await api.controller.flush();
     assert.ok(!(await history()).some((e) => e.id === id));
     assert.notEqual(api.controller.viewState().sessionId, id);
   });

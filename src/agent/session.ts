@@ -47,6 +47,8 @@ export interface SessionEvents {
   delta(id: string, delta: StreamDelta): void;
   toolUpdate(id: string, patch: ToolCardUpdate): void;
   usage(model: ResolvedModel, usage: Usage | null): void;
+  /** Messages the user queued that a run ended without delivering, to put back in the message box. */
+  unsent?(text: string): void;
 }
 
 export interface AgentEnv {
@@ -112,6 +114,10 @@ const MIN_SAMPLE_TOKENS = 500;
 
 export class AgentSession {
   readonly transcript: TranscriptItem[] = [];
+  /** Messages the user sent while the agent worked, oldest first, waiting for the next model request. */
+  readonly queued: { id: string; text: string }[] = [];
+  /** A run is going (not just a compaction), so a message sent now can be queued for it. */
+  private running = false;
   todos: TodoItem[] = [];
   /** The last run ended with unfinished items that the agent did not update: the list may no longer be accurate. */
   todosStale = false;
@@ -122,6 +128,10 @@ export class AgentSession {
   private readonly questions = new Map<string, (answers: string[][] | undefined) => void>();
   private readonly turnStarts = new Map<string, { wire: number; transcript: number }>();
   private runCheckpoint: string | undefined;
+  /** Where "Auto-accept with review" starts: the checkpoint of the message the user sent. A steering message starts a new
+   * request mid-run, and a Continue a new run, but the review still covers everything since that message, so a file
+   * reviewed once is not offered again. */
+  private reviewStart: string | undefined;
   /** Where the user's latest request starts in the transcript; a Continue belongs to the same request. */
   private requestStart = 0;
   private contextSections: string[] = [];
@@ -129,10 +139,14 @@ export class AgentSession {
   private contextLoad: Promise<void> | undefined;
   /** Local origins the user allowed the browser tool to use; asked again in a new or reloaded session. */
   private readonly browserOrigins = new Set<string>();
+  /** See ToolContext.approvedReads. */
+  private readonly approvedReads = new Set<string>();
   private frozen: FrozenPrompt | undefined;
-  /** The server's token count for the last request divided by the character-based estimate for it. Every estimate
-   * is scaled by it, so planning uses the model's real tokenizer instead of a fixed ratio. */
-  private correction = 1;
+  private disposing: Promise<void> | undefined;
+  /** Per model: the server's token count for the last request divided by the character-based estimate for it. Every
+   * estimate is scaled by it, so planning uses the model's real tokenizer instead of a fixed ratio. Kept per model,
+   * because tokenizers differ: after a switch, a ratio learned from another model could let a request overflow. */
+  private readonly corrections = new Map<string, number>();
   private announcedMode: AgentMode | undefined;
   /** What the user did that the model must hear about (a code-only rewind, files reverted during review). Sent at the
    * start of the next user message, so the model is never shown a reply it did not write. */
@@ -186,13 +200,18 @@ export class AgentSession {
     const item = this.transcript[index];
     if (!item || item.kind !== 'user') return undefined;
     let result: RewindResult | undefined;
+    // A message compacted into the summary cannot leave the conversation, so the messages after it stay, and so must
+    // the checkpoints their own Rewind buttons need.
+    const conversationRewinds = scope !== 'code' && this.turnStarts.has(userItemId);
     if (scope !== 'conversation' && item.checkpoint) {
-      result = await this.env.checkpoints.rewind(item.checkpoint, { keepCheckpoints: scope === 'code' });
+      result = await this.env.checkpoints.rewind(item.checkpoint, { keepCheckpoints: !conversationRewinds });
       const display = (files: string[]) => files.map((f) => this.env.paths.classify(f).display).join(', ');
       if (result.skipped.length) this.pushWarning(`Not restored because they were not backed up (larger than 20 MB, or not regular files): ${display(result.skipped)}.`);
       if (result.failed.length) this.pushWarning(`Could not restore: ${display(result.failed)}. Check whether another program has them open.`);
     }
     if (scope !== 'code' && !this.turnStarts.has(userItemId)) {
+      // The conversation stays, so the model must hear that the files changed under it, as after a code-only rewind.
+      if (result) this.pendingNotes.push(rewoundNote(item.text));
       this.pushWarning(
         result
           ? 'The code was rewound, but the conversation before that message was compacted into a summary, so it could not be rewound. Start a new session if the model should forget it.'
@@ -209,12 +228,13 @@ export class AgentSession {
         this.announcedMode = undefined;
         this.pendingNotes = [];
         for (const id of [...this.turnStarts.keys()]) if (!this.transcript.some((t) => t.id === id)) this.turnStarts.delete(id);
+        this.followLatestRequest();
       }
     } else if (result) {
       this.pushWarning(
         `Restored the code to before "${truncateLabel(item.text)}": ${result.restored.length} file(s) restored, ${result.deleted.length} deleted. The conversation was kept; tell the agent what changed.`,
       );
-      this.pendingNotes.push(`[The user rewound the workspace files to the state before the message "${truncateLabel(item.text)}". Changes made after that point are gone; re-read files before relying on them.]`);
+      this.pendingNotes.push(rewoundNote(item.text));
     }
     this.events.changed();
     return { text: item.text, ...(result ? { result } : {}) };
@@ -242,6 +262,22 @@ export class AgentSession {
     this.events.changed();
   }
 
+  /** Points the run summary and review at the newest request still in the transcript, so a Continue after a rewind or
+   * a restore reports against that request's checkpoint rather than one that was rewound or never set. */
+  private followLatestRequest(): void {
+    let index = -1;
+    for (let i = this.transcript.length - 1; i >= 0; i--) {
+      if (this.transcript[i]!.kind === 'user') {
+        index = i;
+        break;
+      }
+    }
+    const user = this.transcript[index];
+    this.requestStart = Math.max(0, index);
+    this.runCheckpoint = user?.kind === 'user' ? user.checkpoint : undefined;
+    this.reviewStart = this.runCheckpoint;
+  }
+
   canResume(): boolean {
     const last = this.wire[this.wire.length - 1];
     return !this.busy && !!last && last.role !== 'assistant';
@@ -251,20 +287,55 @@ export class AgentSession {
     if (this.busy) return;
     const trimmed = text.trim();
     if (!trimmed) return;
+    this.controller = new AbortController();
+    this.startRequest(trimmed, ctx);
+    this.reviewStart = this.runCheckpoint;
+    await this.run(ctx);
+  }
+
+  /** Adds a message the user sent while the agent works. It is delivered before the agent's next model request (see
+   * run), so the user can steer without stopping. Returns false when no run is going (send it instead). */
+  enqueue(text: string): boolean {
+    const trimmed = text.trim();
+    if (!this.running || !trimmed) return false;
+    this.queued.push({ id: randomUUID(), text: trimmed });
+    this.events.changed();
+    return true;
+  }
+
+  /** Takes a queued message back before it is delivered; returns its text, or undefined if it was already sent. */
+  unqueue(id: string): string | undefined {
+    const i = this.queued.findIndex((q) => q.id === id);
+    if (i === -1) return undefined;
+    const [q] = this.queued.splice(i, 1);
+    this.events.changed();
+    return q!.text;
+  }
+
+  /** A new request from the user: a message with its own checkpoint (so Rewind works on it) and run summary. */
+  private startRequest(text: string, ctx: RunContext, wireText = text): void {
     const id = randomUUID();
     this.turnStarts.set(id, { wire: this.wire.length, transcript: this.transcript.length });
-    const user: Extract<TranscriptItem, { kind: 'user' }> = { id, kind: 'user', text: trimmed, ts: Date.now() };
+    const user: Extract<TranscriptItem, { kind: 'user' }> = { id, kind: 'user', text, ts: Date.now() };
     this.requestStart = this.transcript.length;
     this.transcript.push(user);
-    this.controller = new AbortController();
-    this.events.changed();
-    const cp = this.env.checkpoints.begin(trimmed);
+    const cp = this.env.checkpoints.begin(text);
     user.checkpoint = cp.id;
     this.runCheckpoint = cp.id;
-    this.wire.push({ role: 'user', content: this.withNotes(trimmed, ctx.mode()) });
+    this.wire.push({ role: 'user', content: this.withNotes(wireText, ctx.mode()) });
     this.lastCallKey = '';
     this.repeatCount = 0;
-    await this.run(ctx);
+    this.events.changed();
+  }
+
+  /** Delivers the queued messages as one request, closing the summary of the request the agent was working on. */
+  private deliverQueued(ctx: RunContext): void {
+    const texts = this.queued.splice(0).map((q) => q.text);
+    if (!texts.length) return;
+    this.pushSummary();
+    const text = texts.join('\n\n');
+    // The model sees why a new message arrives in the middle of its work, and that it changes what to do next.
+    this.startRequest(text, ctx, `[The user sent this while you were working. Take it into account from now on; it may change or replace the task.]\n\n${text}`);
   }
 
   async resume(ctx: RunContext): Promise<void> {
@@ -286,9 +357,14 @@ export class AgentSession {
     return notes.length ? `${notes.join('\n')}\n\n${text}` : text;
   }
 
-  async dispose(): Promise<void> {
-    this.stop();
-    await Promise.all([this.env.processes.stopAll(), this.env.closeBrowser()]);
+  /** Ends the run and stops the session's processes and browser. A second call (VS Code disposing the controller while
+   * deactivate waits for the same session) gets the same promise, so it really waits for the processes to stop. */
+  dispose(): Promise<void> {
+    this.disposing ??= (async () => {
+      this.stop();
+      await Promise.all([this.env.processes.stopAll(), this.env.closeBrowser()]);
+    })();
+    return this.disposing;
   }
 
   async compactNow(ctx: RunContext): Promise<void> {
@@ -340,6 +416,7 @@ export class AgentSession {
     this.env.checkpoints.restore(record.checkpoints ?? []);
     this.turnStarts.clear();
     for (const [id, start] of record.turns ?? []) this.turnStarts.set(id, start);
+    this.followLatestRequest();
     for (const t of this.transcript) {
       if (t.kind === 'tool' && (t.status === 'awaiting-approval' || t.status === 'running' || t.status === 'pending')) {
         t.status = 'cancelled';
@@ -350,6 +427,12 @@ export class AgentSession {
         t.streaming = false;
         t.stopped = true;
       }
+    }
+    // Sessions saved before 0.7.0 can hold arguments that are not JSON, which servers may refuse on every later request.
+    for (let i = 0; i < this.wire.length; i++) {
+      const m = this.wire[i]!;
+      if (m.role !== 'assistant' || !m.tool_calls?.some((c) => wireArguments(c.function.arguments) !== c.function.arguments)) continue;
+      this.wire[i] = { ...m, tool_calls: m.tool_calls.map((c) => ({ ...c, function: { ...c.function, arguments: wireArguments(c.function.arguments) } })) };
     }
     const answered = new Set(this.wire.filter((m) => m.role === 'tool').map((m) => m.tool_call_id));
     for (let i = 0; i < this.wire.length; i++) {
@@ -443,8 +526,9 @@ export class AgentSession {
   private async maybeCompact(ctx: RunContext, signal: AbortSignal, force = false): Promise<void> {
     const { system, defs } = await this.prompt(ctx);
     // The budget is what the conversation may use: the context minus room for the answer, instructions and tools.
-    const estimate = (msgs: WireMessage[]) => this.estimate(msgs);
-    const budget = Math.max(1, ctx.model.contextSize - outputReserve(ctx.model.contextSize) - this.estimate([{ role: 'system', content: system }], defs));
+    const correction = this.correctionFor(ctx.model.id);
+    const estimate = (msgs: WireMessage[]) => this.estimate(ctx.model.id, msgs);
+    const budget = Math.max(1, ctx.model.contextSize - outputReserve(ctx.model.contextSize) - this.estimate(ctx.model.id, [{ role: 'system', content: system }], defs));
     if (!force && estimate(this.wire) < budget * COMPACT_AT) return;
     const summarize = async (transcript: string, previous: string | undefined): Promise<string> => {
       const content = previous ? `Previous summary:\n${previous}\n\nNext part of the transcript:\n${transcript}` : transcript;
@@ -475,7 +559,17 @@ export class AgentSession {
       result = await compact(
         this.wire,
         { estimate, summarize },
-        { budget, threshold: 0, target: force ? 0.3 : 0.5, keepRecent: 6, maxChunkChars: Math.max(4000, Math.floor((budget * CHARS_PER_TOKEN * 0.5) / this.correction)), force },
+        {
+          budget,
+          threshold: 0,
+          target: force ? 0.3 : 0.5,
+          keepRecent: 6,
+          maxChunkChars: Math.max(4000, Math.floor((budget * CHARS_PER_TOKEN * 0.5) / correction)),
+          force,
+          // Shortened tool results leave room below the automatic threshold, so the next turn does not compact again.
+          fitTarget: COMPACT_AT - 0.1,
+          isCancel: (e) => signal.aborted || isAbortError(e),
+        },
       );
     } catch (e) {
       notice.text = signal.aborted ? 'Compaction canceled.' : `Compaction failed: ${(e as Error).message}. The conversation was left unchanged.`;
@@ -483,8 +577,15 @@ export class AgentSession {
       this.events.changed();
       return;
     }
-    if (result.stage === 'none') {
-      notice.text = 'Compaction found nothing to shrink.';
+    if (signal.aborted) {
+      notice.text = 'Compaction canceled.';
+      this.events.changed();
+      return;
+    }
+    if (result.stage === 'none' && !result.shortenedResults) {
+      notice.text = result.summaryError
+        ? `Compaction failed: ${result.summaryError}. The conversation was left unchanged.`
+        : 'Compaction found nothing to shrink.';
       this.events.changed();
       return;
     }
@@ -498,10 +599,19 @@ export class AgentSession {
       }
     }
     this.wire.splice(0, this.wire.length, ...result.wire, ...appended);
-    notice.text =
-      result.stage === 'summarized'
-        ? `Compacted the conversation: summarized ${result.summarizedMessages} earlier messages (about ${result.before} → ${result.after} tokens). They stay visible here, but the model now sees a summary.`
-        : `Shortened old tool output to save context (about ${result.before} → ${result.after} tokens).`;
+    const shortened = result.shortenedResults
+      ? ` ${result.shortenedResults === 1 ? 'One recent tool result was' : `${result.shortenedResults} recent tool results were`} also shortened to fit; the model was told it can run the tool again on a smaller part.`
+      : '';
+    if (result.summaryError) log.warn(`Compaction: summarizing failed (${result.summaryError}); shortened ${result.shortenedResults} tool result(s) instead.`);
+    notice.text = result.summaryError
+      ? result.shortenedResults
+        ? `Summarizing the conversation failed (${result.summaryError}), so ${result.shortenedResults === 1 ? 'a recent tool result was' : `${result.shortenedResults} recent tool results were`} shortened instead to fit the context window (about ${result.before} → ${result.after} tokens); the model was told it can run the tool again on a smaller part.`
+        : `Summarizing the conversation failed (${result.summaryError}), so only old tool output was shortened to fit the context window (about ${result.before} → ${result.after} tokens).`
+      : result.stage === 'summarized'
+        ? `Compacted the conversation: summarized ${result.summarizedMessages} earlier messages (about ${result.before} → ${result.after} tokens). They stay visible here, but the model now sees a summary.${shortened}`
+        : result.stage === 'elided'
+          ? `Shortened old tool output to save context (about ${result.before} → ${result.after} tokens).${shortened}`
+          : `Shortened ${result.shortenedResults === 1 ? 'a recent tool result' : `${result.shortenedResults} recent tool results`} to fit the context window (about ${result.before} → ${result.after} tokens); the model was told it can run the tool again on a smaller part.`;
     this.events.changed();
   }
 
@@ -515,9 +625,20 @@ export class AgentSession {
     // The agent is working on the list again; it only counts as stale if this run also leaves it unfinished.
     this.todosStale = false;
     let askedAgain = false;
+    this.running = true;
+    // A review at the end covers the whole run, also what the agent changed before a steering message started a new
+    // request (and a new checkpoint): reverting a file then gives back its state from before the run.
+    const reviewFrom = this.reviewStart ?? this.runCheckpoint;
     try {
       for (let iteration = 0; ; iteration++) {
         if (signal.aborted) break;
+        // Messages the user sent while the agent worked go in before the next model request: they are new
+        // instructions, so the step count starts again.
+        if (this.queued.length) {
+          this.deliverQueued(ctx);
+          iteration = 0;
+          askedAgain = false;
+        }
         if (iteration >= ctx.maxIterations) {
           this.pushError(`Paused after ${ctx.maxIterations} steps so you can check on it. Continue lets the agent carry on, or send new instructions.`, 'continue');
           break;
@@ -526,7 +647,8 @@ export class AgentSession {
         // An empty reply is usually the model running out of room when the context is nearly full, and sometimes a
         // fluke. Ask once more, after compacting if the context was crowded, instead of leaving the user to resend.
         if (turn?.empty && !signal.aborted) {
-          if (askedAgain) {
+          // A message the user queued meanwhile is a better next try than giving up.
+          if (askedAgain && !this.queued.length) {
             this.pushWarning(
               'The model returned an empty reply again. Try rephrasing the request, start a new session, or raise the context size by clicking the context meter.',
             );
@@ -544,14 +666,28 @@ export class AgentSession {
         }
         // Only two empty replies in a row end the run; one much later gets its own retry.
         askedAgain = false;
-        if (!turn || !turn.calls.length) break;
+        // A failed request ends the run; what the user queued goes back to them (below) rather than into a retry loop.
+        if (!turn) break;
+        // The agent finished: a queued message is what to do next.
+        if (!turn.calls.length) {
+          if (this.queued.length) continue;
+          break;
+        }
         const proceed = await this.executeCalls(turn.calls, ctx, signal);
-        if (!proceed) break;
+        // The user denied an action without saying why ("wait for instructions"): a queued message is those instructions.
+        if (!proceed && !this.queued.length) break;
       }
     } finally {
+      this.running = false;
       for (const resolve of this.approvals.values()) resolve({ decision: 'deny' });
       for (const resolve of this.questions.values()) resolve(undefined);
       this.controller = undefined;
+      // Stopped or failed before the queued messages could go in: give them back instead of losing them.
+      const unsent = this.queued.splice(0).map((q) => q.text);
+      if (unsent.length) {
+        this.pushNotice(`The run ended before your queued message${unsent.length === 1 ? ' was' : 's were'} delivered, so ${unsent.length === 1 ? 'it is' : 'they are'} back in the message box.`);
+        this.events.unsent?.(unsent.join('\n\n'));
+      }
       const st = this.runStats;
       if (st.turns) {
         log.info(
@@ -561,7 +697,7 @@ export class AgentSession {
       }
       this.pushSummary();
       if (this.todos.some((t) => t.status !== 'completed')) this.todosStale = true;
-      if (ctx.mode() === 'review') this.pushReview();
+      if (ctx.mode() === 'review') this.pushReview(reviewFrom);
       this.events.changed();
     }
   }
@@ -585,8 +721,8 @@ export class AgentSession {
     if (summary) this.transcript.push({ id: randomUUID(), kind: 'summary', ts: Date.now(), ...summary });
   }
 
-  private pushReview(): void {
-    const cpId = this.runCheckpoint;
+  private pushReview(from: string | undefined): void {
+    const cpId = from ?? this.runCheckpoint;
     if (!cpId) return;
     const reviewed = new Set(this.transcript.flatMap((t) => (t.kind === 'review' && t.checkpoint === cpId ? t.files.map((f) => f.absolute) : [])));
     const changes = this.env.checkpoints.agentChangesSince(cpId).filter((c) => c.action !== 'skip' && !reviewed.has(c.absolute));
@@ -618,7 +754,7 @@ export class AgentSession {
     // content nor tool calls. Earlier versions could save one, so skip them here to repair old sessions too.
     const messages: WireMessage[] = [{ role: 'system', content: system }, ...this.wire.filter((m) => !isEmptyAssistant(m))];
     const raw = tokensFor(measurePrompt(messages, defs));
-    const estimate = Math.ceil(raw * this.correction);
+    const estimate = Math.ceil(raw * this.correctionFor(ctx.model.id));
     const verdict = preflight(estimate, ctx.model.contextSize, outputReserve(ctx.model.contextSize));
     this.usage = { promptTokens: estimate, contextSize: ctx.model.contextSize, contextSource: ctx.model.contextSource, estimated: true };
     if (verdict.kind === 'over') {
@@ -633,13 +769,15 @@ export class AgentSession {
       ctx.warnOnce(`near:${this.id}`, `The conversation is using about ${Math.round(verdict.fraction * 100)}% of the usable context window. Consider starting a new session soon.`);
     }
 
-    const item: AssistantItem = { id: randomUUID(), kind: 'assistant', text: '', reasoning: '', ts: Date.now(), streaming: true };
+    // promptTokens shows what the model reads before it can answer: on a CPU that wait, not the answer, takes longest.
+    const item: AssistantItem = { id: randomUUID(), kind: 'assistant', text: '', reasoning: '', ts: Date.now(), streaming: true, promptTokens: estimate };
     this.transcript.push(item);
     this.events.changed();
 
     let turn: AssistantTurn;
     const started = Date.now();
     let firstAt: number | undefined;
+    let lastToolUpdate = 0;
     try {
       turn = await this.env.client.chat(
         {
@@ -666,10 +804,25 @@ export class AgentSession {
           },
           onRetry: (info) => {
             firstAt = undefined;
+            delete item.firstAt;
+            delete item.toolName;
+            delete item.toolChars;
             this.onRetry(item, info);
+          },
+          onToolProgress: ({ name, chars }) => {
+            item.toolName = name;
+            item.toolChars = chars;
+            // Tool calls stream no text to the view, so refresh it now and then to show how far the call has got.
+            if (Date.now() - lastToolUpdate >= 1000) {
+              lastToolUpdate = Date.now();
+              this.events.changed();
+            }
           },
           onFirstEvent: () => {
             firstAt = Date.now();
+            // The view switches from "waiting for the model" to its live progress.
+            item.firstAt = firstAt;
+            this.events.changed();
           },
         },
         signal,
@@ -678,6 +831,7 @@ export class AgentSession {
       this.runStats.turns++;
       this.runStats.modelMs += Date.now() - started;
       item.streaming = false;
+      item.endedAt = Date.now();
       if (isAbortError(e) || signal.aborted) {
         item.stopped = true;
         if (item.text.trim()) this.wire.push({ role: 'assistant', content: stripThinkTags(item.text) });
@@ -717,7 +871,7 @@ export class AgentSession {
       this.wire.push({
         role: 'assistant',
         content: content || null,
-        tool_calls: calls.map((c) => ({ id: c.id, type: 'function', function: { name: c.name, arguments: c.arguments } })),
+        tool_calls: calls.map((c) => ({ id: c.id, type: 'function', function: { name: c.name, arguments: wireArguments(c.arguments) } })),
       });
     } else if (content.trim()) {
       this.wire.push({ role: 'assistant', content });
@@ -727,6 +881,8 @@ export class AgentSession {
     item.text = item.text.trim() ? item.text : '';
     if (!item.text && !item.reasoning) this.removeItem(item);
     const ended = Date.now();
+    item.endedAt = ended;
+    if (turn.usage?.completionTokens) item.outputTokens = turn.usage.completionTokens;
     this.runStats.turns++;
     this.runStats.modelMs += ended - started;
     log.info(
@@ -824,7 +980,11 @@ export class AgentSession {
       return finish('error', { content: `Unknown tool "${call.name}". Available tools: ${names}.`, isError: true });
     }
     const parsed = parseArguments(call.arguments);
-    if (parsed.error || !parsed.value) return finish('error', { content: parsed.error ?? 'Invalid arguments.', isError: true });
+    if (parsed.error || !parsed.value) {
+      // The call stays in the conversation with empty arguments (see wireArguments), so quote what was sent.
+      const sent = call.arguments.length > 300 ? `${call.arguments.slice(0, 300)}…` : call.arguments;
+      return finish('error', { content: `${parsed.error ?? 'Invalid arguments.'} The call was recorded with empty arguments; you sent: ${sent}`, isError: true });
+    }
     const args = coerceArgs(tool.parameters, parsed.value);
     const errors = validateArgs(tool.parameters, args);
     card.title = safeTitle(tool, args);
@@ -922,6 +1082,7 @@ export class AgentSession {
       workspaceDirCreated: (dir) => ctx.onWorkspaceDirCreated(dir),
       browser: this.env.browser,
       browserOrigins: this.browserOrigins,
+      approvedReads: this.approvedReads,
       web: this.env.web,
       setTodos: (todos) => {
         this.todos = todos;
@@ -949,8 +1110,12 @@ export class AgentSession {
     return answers;
   }
 
-  private estimate(messages: WireMessage[], defs?: ToolDefinition[]): number {
-    return Math.ceil(tokensFor(measurePrompt(messages, defs)) * this.correction);
+  private correctionFor(modelId: string): number {
+    return this.corrections.get(modelId) ?? 1;
+  }
+
+  private estimate(modelId: string, messages: WireMessage[], defs?: ToolDefinition[]): number {
+    return Math.ceil(tokensFor(measurePrompt(messages, defs)) * this.correctionFor(modelId));
   }
 
   private recordUsage(ctx: RunContext, raw: number, estimate: number, usage: Usage | null): void {
@@ -968,7 +1133,7 @@ export class AgentSession {
       );
       return;
     }
-    if (raw >= MIN_SAMPLE_TOKENS) this.correction = Math.min(MAX_CORRECTION, Math.max(MIN_CORRECTION, usage.promptTokens / raw));
+    if (raw >= MIN_SAMPLE_TOKENS) this.corrections.set(ctx.model.id, Math.min(MAX_CORRECTION, Math.max(MIN_CORRECTION, usage.promptTokens / raw)));
   }
 
   private onRetry(item: AssistantItem, info: RetryInfo): void {
@@ -1001,6 +1166,21 @@ export class AgentSession {
   }
 }
 
+/** Arguments as they go back to the server in the conversation: always a JSON object. A model that sends broken JSON
+ * gets an error result for that call, but the broken text itself is not replayed: servers that parse the history
+ * (Ollama turns arguments into an object) may refuse every later request in the session. */
+export function wireArguments(raw: string): string {
+  const parsed = parseArguments(raw);
+  if (!parsed.value) return '{}';
+  try {
+    JSON.parse(raw);
+    return raw;
+  } catch {
+    // Repaired by parseArguments (a code fence around the JSON, or nothing at all): send the repaired form.
+    return JSON.stringify(parsed.value);
+  }
+}
+
 function isEmptyAssistant(m: WireMessage): boolean {
   if (m.role !== 'assistant' || m.tool_calls?.length) return false;
   return typeof m.content === 'string' ? !m.content.trim() : !m.content?.length;
@@ -1016,6 +1196,10 @@ function waitFor<T>(signal: AbortSignal, onAbort: T, register: (resolve: (value:
       resolve(value);
     });
   });
+}
+
+function rewoundNote(text: string): string {
+  return `[The user rewound the workspace files to the state before the message "${truncateLabel(text)}". Changes made after that point are gone; re-read files before relying on them.]`;
 }
 
 function truncateLabel(text: string): string {

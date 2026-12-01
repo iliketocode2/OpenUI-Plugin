@@ -31,6 +31,11 @@ const workspace = join(workspaceBase, 'opened via link');
 await symlink(join(workspaceBase, 'real'), workspace, process.platform === 'win32' ? 'junction' : 'dir');
 await writeFile(join(workspace, 'README.md'), '# Integration workspace\n');
 const userData = await mkdtemp(join(tmpdir(), 'owui-agent-user-'));
+// Recent VS Code builds start their built-in chat agents at launch (the log fills with AgentHost messages). They have
+// nothing to do with these tests, and a run where the test window stopped responding was full of them, so they are
+// turned off for the test profile. Settings an older VS Code does not know are ignored.
+await mkdir(join(userData, 'User'), { recursive: true });
+await writeFile(join(userData, 'User', 'settings.json'), JSON.stringify({ 'chat.disableAIFeatures': true, 'chat.agent.enabled': false }, null, 2));
 
 delete process.env.ELECTRON_RUN_AS_NODE;
 delete process.env.VSCODE_IPC_HOOK_CLI;

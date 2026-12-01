@@ -3,7 +3,8 @@ import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { SUMMARY_PREFIX } from '../../src/agent/compaction';
 import type { RunContext } from '../../src/agent/session';
-import type { WireMessage } from '../../src/owui/types';
+import { measurePrompt, outputReserve, preflight, tokensFor } from '../../src/owui/tokens';
+import type { ToolDefinition, WireMessage } from '../../src/owui/types';
 import { createHarness, tools, type Harness, type HarnessOptions } from '../helpers/agent';
 import { MockOwui, sseChunks } from '../mock-owui/server';
 
@@ -27,7 +28,7 @@ async function harness(opts: Partial<HarnessOptions> = {}): Promise<Harness> {
   return h;
 }
 
-const body = (i: number) => mock.chatRequests()[i]!.body as { messages: WireMessage[]; tools?: unknown[] };
+const body = (i: number) => mock.chatRequests()[i]!.body as { model: string; messages: WireMessage[]; tools?: unknown[] };
 const system = (i: number) => String(body(i).messages[0]!.content);
 const say = (content: string) => ({ kind: 'sse' as const, chunks: sseChunks({ content }) });
 const call = (content: string, ...calls: { name: string; arguments: object }[]) => ({ kind: 'sse' as const, chunks: sseChunks({ content, toolCalls: calls }) });
@@ -108,12 +109,30 @@ describe('memory and skills in the system prompt', () => {
 });
 
 describe('automatic compaction', () => {
-  // With 14000 tokens, four long answers fit and the fifth question needs compaction. The usable budget shrinks as the
-  // instructions and tool definitions grow, so this sits well above the size where compaction would start a turn early.
   const longAnswer = (i: number) => `Step ${i}: ${'lorem ipsum dolor sit amet '.repeat(220)}`;
+  type WithPrompt = { prompt(ctx: RunContext): Promise<{ system: string; defs: ToolDefinition[] }> };
+
+  /** Tokens of the agent's instructions and tool definitions, as the session estimates them before any server count. */
+  async function promptTokens(t: Harness): Promise<number> {
+    const { system, defs } = await (t.session as unknown as WithPrompt).prompt(t.ctx);
+    return tokensFor(measurePrompt([{ role: 'system', content: system }], defs));
+  }
+
+  /** Sets the context size that leaves the conversation `budget` tokens after the room kept for the answer and the
+   * instructions (estimated `correction` times larger), so these tests keep working as the instructions grow. */
+  async function leaveForConversation(t: Harness, budget: number, correction = 1): Promise<number> {
+    const base = Math.ceil((await promptTokens(t)) * correction);
+    let size = Math.ceil((budget + base) / 0.75);
+    while (size - outputReserve(size) - base < budget) size++;
+    while (size - 1 - outputReserve(size - 1) - base >= budget) size--;
+    t.ctx.model.contextSize = size;
+    return base;
+  }
 
   it('summarizes older turns before a request that would not fit, then continues', async () => {
-    const t = await harness({ override: { contextSize: 14560 } });
+    // Four long answers fit; the fifth question needs compaction.
+    const t = await harness();
+    await leaveForConversation(t, 7360);
     for (let i = 0; i < 4; i++) {
       mock.enqueue(say(longAnswer(i)));
       await t.session.send(`question ${i}`, t.ctx);
@@ -134,10 +153,12 @@ describe('automatic compaction', () => {
   });
 
   it('plans with the token counts the server reports, not only with characters', async () => {
-    const t = await harness({ override: { contextSize: 13830 } });
-    // The server counts about 1.5 times the character-based estimate for the first request, so the conversation
+    const t = await harness();
+    // The server counts about 1.56 times the character-based estimate for the first request, so the conversation
     // needs compacting two questions earlier than in the test above, where usage is never reported.
-    mock.enqueue({ kind: 'sse', chunks: sseChunks({ content: longAnswer(0), usage: { prompt_tokens: 5625, completion_tokens: 1700 } }) });
+    const base = await leaveForConversation(t, 4830, 1.56);
+    const firstRequest = base / 1.56 + 50;
+    mock.enqueue({ kind: 'sse', chunks: sseChunks({ content: longAnswer(0), usage: { prompt_tokens: Math.round(firstRequest * 1.56), completion_tokens: 1700 } }) });
     await t.session.send('question 0', t.ctx);
     mock.enqueue(say(longAnswer(1)));
     await t.session.send('question 1', t.ctx);
@@ -155,22 +176,52 @@ describe('automatic compaction', () => {
   });
 
   it('compacts before asking again when an empty reply comes with the context nearly full', async () => {
-    // Sized so that after three long answers the request is "nearly full" (80% of the context counting instructions
-    // and tools) but not yet over the automatic compaction threshold. If the system prompt grows a lot, adjust it.
-    const t = await harness({ override: { contextSize: 14060 } });
+    const t = await harness();
     for (let i = 0; i < 3; i++) {
       mock.enqueue(say(longAnswer(i)));
       await t.session.send(`question ${i}`, t.ctx);
     }
+    // The next request must be "nearly full" (the session's preflight says so) but under automatic compaction (80% of
+    // what the context leaves for the conversation). The size is found with the session's own measures of the exact
+    // request it will send, and taken from the middle of the sizes that qualify. Approximating the two thresholds by
+    // hand left a margin small enough that on macOS (longer temporary paths in the instructions) the test failed.
+    const { system, defs } = await (t.session as unknown as WithPrompt).prompt(t.ctx);
+    const next: WireMessage[] = [...t.session.wireMessages(), { role: 'user', content: 'question 3' }];
+    const request = tokensFor(measurePrompt([{ role: 'system', content: system }, ...next], defs));
+    const instructions = tokensFor(measurePrompt([{ role: 'system', content: system }], defs));
+    const conversation = tokensFor(measurePrompt(next));
+    const qualifies = (size: number) =>
+      preflight(request, size, outputReserve(size)).kind === 'near' && conversation < (size - outputReserve(size) - instructions) * 0.8;
+    const sizes: number[] = [];
+    for (let size = 2048; size <= 65_536; size++) if (qualifies(size)) sizes.push(size);
+    expect(sizes.length, 'no context size is nearly full yet under automatic compaction').toBeGreaterThan(100);
+    t.ctx.model.contextSize = sizes[Math.floor(sizes.length / 2)]!;
     const before = mock.chatRequests().length;
-    mock.enqueue(say(''), say('- Goal: answer questions\n- State: three answers given'), say('final answer'));
+    // How many summary requests compaction makes depends on the budget (older messages go in chunks sized from it), and
+    // the budget on the length of the paths in the instructions; on macOS it was two. So summary requests are answered
+    // by what they ask, and only the agent's own requests take the queue.
+    const isSummary = (b: unknown) => /compress the history of a coding session/.test(String((b as { messages: WireMessage[] }).messages[0]!.content));
+    mock.answer((b) => (isSummary(b) ? say('- Goal: answer questions\n- State: three answers given') : undefined));
+    mock.enqueue(say(''), say('final answer'));
     await t.session.send('question 3', t.ctx);
-    // The empty reply, then the summary request (no tools), then the same question again on the compacted wire.
-    expect(mock.chatRequests().length - before).toBe(3);
+    // The empty reply, then the summary request(s) (no tools), then the same question again on the compacted wire.
+    const sent = mock.chatRequests().slice(before).map((r) => r.body);
+    const what = () =>
+      JSON.stringify({
+        contextSize: t.ctx.model.contextSize,
+        sizes: [sizes[0], sizes.at(-1)],
+        requests: sent.map((b) => String((b as { messages: WireMessage[] }).messages[0]!.content).slice(0, 40)),
+        notices: t.session.transcript.filter((x) => x.kind === 'notice' || x.kind === 'warning' || x.kind === 'error').map((x) => ('text' in x ? x.text.slice(0, 120) : '')),
+      });
+    expect(sent.length, what()).toBeGreaterThanOrEqual(3);
+    expect(sent.slice(1, -1).every(isSummary), what()).toBe(true);
+    expect(mock.pending(), what()).toBe(0);
     expect(body(before).tools).toBeDefined();
-    expect(String(body(before + 1).messages[0]!.content)).toMatch(/compress the history of a coding session/);
-    expect(String(body(before + 2).messages[1]!.content).startsWith(SUMMARY_PREFIX)).toBe(true);
-    expect(String(body(before + 2).messages.at(-1)!.content)).toContain('question 3');
+    expect(isSummary(body(before))).toBe(false);
+    const retry = body(mock.chatRequests().length - 1);
+    expect(isSummary(retry)).toBe(false);
+    expect(String(retry.messages[1]!.content).startsWith(SUMMARY_PREFIX)).toBe(true);
+    expect(String(retry.messages.at(-1)!.content)).toContain('question 3');
     const notices = t.session.transcript.filter((x) => x.kind === 'notice').map((x) => x.text);
     expect(notices).toContainEqual(expect.stringMatching(/empty reply with the context nearly full\. Compacting/));
     expect(notices).toContainEqual(expect.stringMatching(/^Compacted the conversation: summarized/));
@@ -180,8 +231,70 @@ describe('automatic compaction', () => {
     expect(items.some((x) => x.kind === 'warning' && /empty reply/.test(x.text))).toBe(false);
   });
 
+  it('shortens the newest tool results when large files read at once do not fit, so the run carries on', async () => {
+    const t = await harness({ mode: 'auto' });
+    for (const n of [1, 2, 3]) await writeFile(path.join(t.workspace, `f${n}.txt`), `FIRST${n}\n${'a line of ordinary text\n'.repeat(330)}`);
+    // About 2,300 tokens per file: three of them are far more than the conversation may use.
+    await leaveForConversation(t, 4000);
+    mock.enqueue(
+      call('', ...[1, 2, 3].map((n) => ({ name: 'read_file', arguments: { path: `f${n}.txt` } }))),
+      say('- Goal: read three files'),
+      // The turn after the fit must not compact (and summarize away what was just read) again.
+      call('', { name: 'glob', arguments: { pattern: '*.md' } }),
+      say('read them'),
+    );
+    await t.session.send('read the three files', t.ctx);
+    const items = t.session.transcript;
+    expect(items.filter((x) => x.kind === 'error')).toEqual([]);
+    expect(items.find((x) => x.kind === 'assistant' && x.text === 'read them')).toBeDefined();
+    const summaryRequests = mock.chatRequests().filter((r) => /compress the history/.test(String((r.body as { messages: WireMessage[] }).messages[0]!.content)));
+    expect(summaryRequests).toHaveLength(1);
+    expect(items.filter((x) => x.kind === 'notice' && /^Compact/.test(x.text))).toHaveLength(1);
+    expect(items.some((x) => x.kind === 'notice' && /3 recent tool results were also shortened to fit/.test(x.text))).toBe(true);
+    const last = body(mock.chatRequests().length - 1);
+    const results = last.messages.filter((m) => m.role === 'tool').map((m) => String(m.content));
+    expect(results).toHaveLength(4);
+    for (const [i, text] of results.slice(0, 3).entries()) {
+      expect(text).toContain(`FIRST${i + 1}`);
+      expect(text).toMatch(/characters removed so the conversation fits the context window/);
+    }
+  });
+
+  it('shortens the newest tool results even when the summary request fails', async () => {
+    const t = await harness({ mode: 'auto', maxRetries: 0 });
+    for (const n of [1, 2, 3]) await writeFile(path.join(t.workspace, `f${n}.txt`), `FIRST${n}\n${'a line of ordinary text\n'.repeat(330)}`);
+    await leaveForConversation(t, 4000);
+    mock.enqueue(
+      call('', ...[1, 2, 3].map((n) => ({ name: 'read_file', arguments: { path: `f${n}.txt` } }))),
+      { kind: 'json', status: 500, body: { detail: 'summary model crashed' } },
+      say('read them anyway'),
+    );
+    await t.session.send('read the three files', t.ctx);
+    const items = t.session.transcript;
+    expect(items.filter((x) => x.kind === 'error')).toEqual([]);
+    expect(items.some((x) => x.kind === 'notice' && /^Summarizing the conversation failed \(.*summary model crashed.*\), so 3 recent tool results were shortened instead/.test(x.text))).toBe(true);
+    expect(items.find((x) => x.kind === 'assistant' && x.text === 'read them anyway')).toBeDefined();
+    // The request itself was not summarized away.
+    expect(body(mock.chatRequests().length - 1).messages.some((m) => String(m.content).endsWith('read the three files'))).toBe(true);
+  });
+
+  it('keeps the token correction per model, so a switch never plans with another tokenizer', async () => {
+    const t = await harness();
+    const rawOf = (i: number) => tokensFor(measurePrompt(body(i).messages, body(i).tools as ToolDefinition[]));
+    // This model's tokenizer counts far more than the estimate; the correction is capped at three times.
+    mock.enqueue({ kind: 'sse', chunks: sseChunks({ content: 'one', usage: { prompt_tokens: 99_999, completion_tokens: 1 } }) }, say('two'), say('three'));
+    await t.session.send('first', t.ctx);
+    await t.session.send('second', t.ctx);
+    expect(t.session.usage).toMatchObject({ estimated: true, promptTokens: Math.ceil(rawOf(1) * 3) });
+    t.ctx.model = { ...t.ctx.model, id: 'other-model', name: 'Other Model' };
+    await t.session.send('third', t.ctx);
+    expect(body(2).model).toBe('other-model');
+    expect(t.session.usage).toMatchObject({ estimated: true, promptTokens: rawOf(2) });
+  });
+
   it('keeps the conversation unchanged when summarizing fails', async () => {
-    const t = await harness({ override: { contextSize: 14560 }, maxRetries: 0 });
+    const t = await harness({ maxRetries: 0 });
+    await leaveForConversation(t, 7360);
     for (let i = 0; i < 4; i++) {
       mock.enqueue(say(longAnswer(i)));
       await t.session.send(`question ${i}`, t.ctx);
@@ -211,10 +324,61 @@ describe('automatic compaction', () => {
     const res = await t.session.rewind(first!.id, 'both');
     expect(res?.text).toBe('');
     expect(t.session.transcript.some((x) => x.kind === 'warning' && /compacted into a summary/.test(x.text))).toBe(true);
+    // The later message stays in the conversation, so its own checkpoint must survive for its Rewind button.
+    expect(await t.session.rewindPreview(second!.id)).toEqual([]);
+    // The model keeps its conversation, so it must hear that the files changed under it.
+    expect(await readFile(path.join(t.workspace, 'a.txt'), 'utf8')).toBe('v1');
+    expect(t.session.toRecord('x', undefined, 'auto').notes).toEqual([expect.stringMatching(/^\[The user rewound the workspace files to the state before the message "first request"/)]);
     const back = await t.session.rewind(second!.id, 'conversation');
     expect(back?.text).toBe('second request');
     expect(t.session.wireMessages().some((m) => m.content === 'second request')).toBe(false);
     expect(String(t.session.wireMessages()[0]!.content).startsWith(SUMMARY_PREFIX)).toBe(true);
+  });
+});
+
+describe('rewinding and continuing', () => {
+  it('a Continue after a rewind reports the files of the request it continues', async () => {
+    const t = await harness({ mode: 'auto', maxIterations: 1 });
+    mock.enqueue(say('first'));
+    await t.session.send('first request', t.ctx);
+    // Paused after one step, so the conversation ends with a tool result and can be continued.
+    mock.enqueue(call('', { name: 'write_file', arguments: { path: 'b.txt', content: 'b' } }));
+    await t.session.send('second request', t.ctx);
+    mock.enqueue(say('third'));
+    await t.session.send('third request', t.ctx);
+    const third = t.session.transcript.filter((x) => x.kind === 'user').at(-1)!;
+    expect((await t.session.rewind(third.id, 'conversation'))?.text).toBe('third request');
+    expect(t.session.canResume()).toBe(true);
+
+    mock.enqueue(call('', { name: 'write_file', arguments: { path: 'c.txt', content: 'c' } }));
+    await t.session.resume(t.ctx);
+    const summary = t.session.transcript.filter((x) => x.kind === 'summary').at(-1);
+    expect(summary?.kind === 'summary' && summary.files.map((f) => f.display).sort()).toEqual(['b.txt', 'c.txt']);
+    // One summary for the continued request: the one from before the rewind was replaced.
+    expect(t.session.transcript.filter((x) => x.kind === 'summary')).toHaveLength(1);
+  });
+});
+
+describe('malformed tool-call arguments', () => {
+  it('replays broken arguments as an empty object and tells the model what it sent', async () => {
+    const t = await harness();
+    mock.enqueue({ kind: 'sse', chunks: sseChunks({ content: '', toolCalls: [{ name: 'read_file', arguments: '{"path": "a.txt"' }] }) }, say('fixed it'));
+    await t.session.send('read a.txt', t.ctx);
+    const second = body(1).messages;
+    expect(second.find((m) => m.tool_calls)?.tool_calls?.[0]?.function.arguments).toBe('{}');
+    expect(String(second.find((m) => m.role === 'tool')?.content)).toMatch(/not valid JSON[\s\S]*you sent: \{"path": "a\.txt"$/);
+
+    // Sessions saved by earlier versions are repaired when they are opened.
+    const record = structuredClone(t.session.toRecord('Broken', 'mock-model', 'ask'));
+    const saved = record.wire.find((m) => m.tool_calls)!;
+    saved.tool_calls![0]!.function.arguments = '{"path": "a.txt"';
+    const r = await createHarness({ baseUrl: mock.baseUrl, apiKey: KEY });
+    try {
+      r.session.restore(record);
+      expect(r.session.wireMessages().find((m) => m.tool_calls)?.tool_calls?.[0]?.function.arguments).toBe('{}');
+    } finally {
+      await r.cleanup();
+    }
   });
 });
 
@@ -241,7 +405,9 @@ describe('saving and resuming sessions', () => {
       expect(r.session.canResume()).toBe(true);
       mock.enqueue(say('resumed fine'));
       await r.session.resume(r.ctx);
-      expect(r.session.transcript.at(-1)).toMatchObject({ kind: 'assistant', text: 'resumed fine' });
+      expect(r.session.transcript.filter((x) => x.kind === 'assistant').at(-1)).toMatchObject({ text: 'resumed fine' });
+      // The restored request's checkpoint is followed, so Continue gets the same run summary as in the original window.
+      expect(r.session.transcript.at(-1)?.kind).toBe('summary');
     } finally {
       await r.cleanup();
     }

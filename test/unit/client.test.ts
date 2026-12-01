@@ -153,7 +153,8 @@ describe('OwuiClient', () => {
   });
 
   it('gives up without retrying when the model never starts responding', async () => {
-    mock.enqueue({ kind: 'sse', chunks: sseChunks({ content: 'too late' }), headersDelayMs: 1500 }, { kind: 'sse', chunks: sseChunks({ content: 'unused' }) });
+    // The reply comes far later than the 300 ms limit, so a busy test machine firing the timer late cannot let it in.
+    mock.enqueue({ kind: 'sse', chunks: sseChunks({ content: 'too late' }), headersDelayMs: 5000 }, { kind: 'sse', chunks: sseChunks({ content: 'unused' }) });
     const err = (await client({ stallMs: 100, firstMs: 300, retries: 2 }).chat(req).catch((e: unknown) => e)) as StallError;
     expect(err).toBeInstanceOf(StallError);
     expect(err.beforeFirstResponse).toBe(true);

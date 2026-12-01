@@ -1,6 +1,6 @@
 import { mkdir, rm } from 'node:fs/promises';
 import * as path from 'node:path';
-import type { BrowserContext, Page } from 'playwright-core';
+import type { BrowserContext, Frame, Page } from 'playwright-core';
 import { BlackholeProxy } from '../net/blackhole';
 import { isAllowedBrowserUrl, navigationError, type BrowserPolicy } from './policy';
 
@@ -104,7 +104,17 @@ export class BrowserSession {
   /** Numbers each browser's profile folder, so a new browser never shares one with a browser that is still exiting. */
   private launches = 0;
   channelUsed: string | undefined;
-  readonly logs = { console: [] as string[], errors: [] as string[], failed: [] as string[], blocked: [] as string[] };
+  readonly logs = { console: [] as string[], errors: [] as string[], failed: [] as string[], blocked: [] as string[], notAllowed: [] as string[] };
+  /** Local origins the user allowed the browser tool to use, set by the tool. When set, a page (top level or in a
+   * frame) from any other local origin is not loaded, so an allowed page cannot show the agent another local app by
+   * embedding it or moving to it. Other requests (an app calling its API on another port) are unaffected. */
+  allowedOrigins: ReadonlySet<string> | undefined;
+  /** The address each frame was answered NOT_ALLOWED_PAGE for, until that notice is shown. Per frame and per load,
+   * not per address: the same address refused once can still be loaded later through a redirect, which the route never
+   * sees. */
+  private readonly refused = new WeakMap<Frame, string>();
+  /** Origins not allowed that a frame of the open page showed since it was last closed (see unallowedLoads). */
+  private readonly unallowedShown = new Set<string>();
 
   constructor(private readonly opts: BrowserOptions) {}
 
@@ -122,9 +132,23 @@ export class BrowserSession {
     return this.isOpen() ? this.page!.url() : undefined;
   }
 
+  /**
+   * The origins not allowed that the open page or one of its frames has shown since the page was last closed (leave).
+   * Playwright routes only the first address of a redirect, so a page or frame redirected to such an origin (a single
+   * sign-on frame, an open redirect) is shown without the request check. Frames are checked as they show a new
+   * document, at any time: also between two actions, and however many frames the page refused first. Kept until leave,
+   * because the page's console output since then may come from such a frame. Frames showing our own notice are left out.
+   */
+  unallowedLoads(): string[] {
+    return [...this.unallowedShown];
+  }
+
   async navigate(url: string, timeoutMs = 30_000): Promise<{ status: number | undefined; url: string; title: string }> {
     const err = navigationError(url, this.opts);
     if (err) throw new Error(err);
+    // A new page: what the previous one showed no longer counts against it (but its console output, which may come
+    // from a frame that showed such an origin, goes too).
+    this.forgetUnallowed();
     const page = await this.ensure();
     let response;
     try {
@@ -171,10 +195,21 @@ export class BrowserSession {
     return { status: response?.status(), url: finalUrl, title: await page.title().catch(() => '') };
   }
 
+  /** Closes the open page's content (about:blank), for a page the agent may not use: one that redirected to a local
+   * origin the user hasn't allowed. */
+  async leave(): Promise<void> {
+    if (this.isOpen()) await this.reset(this.page!);
+    // Its console output and failed requests belong to the page the agent may not see.
+    this.clearLogs();
+    this.unallowedShown.clear();
+  }
+
   /** Leaves the page on about:blank after a failed or refused navigation. Chrome commits its error page only after it
    * reports the failure, and that late commit can interrupt this navigation while leaving it pending, to replace the
    * next page the agent opens. So check where the page really is, and try again. */
   private async reset(page: Page): Promise<void> {
+    // The page is going blank: nothing it showed counts against the next action (see navigate).
+    this.forgetUnallowed();
     for (let attempt = 0; attempt < 3; attempt++) {
       await page.goto('about:blank', { waitUntil: 'load', timeout: 10_000 }).catch(() => undefined);
       if (page.url() === 'about:blank') return;
@@ -226,7 +261,19 @@ export class BrowserSession {
     section('Uncaught errors', this.logs.errors);
     section('Failed requests', this.logs.failed);
     section('Blocked requests to non-local hosts', this.logs.blocked);
+    section('Pages not loaded because the user has not allowed their local address and port', this.logs.notAllowed);
     return parts.join('\n\n');
+  }
+
+  /** Forgets the origins not allowed that the page showed, with the logs that may hold their console output. */
+  private forgetUnallowed(): void {
+    if (!this.unallowedShown.size) return;
+    this.unallowedShown.clear();
+    this.clearLogs();
+  }
+
+  private clearLogs(): void {
+    for (const list of Object.values(this.logs)) list.length = 0;
   }
 
   async close(): Promise<void> {
@@ -318,9 +365,35 @@ export class BrowserSession {
     const allowed = (u: string) => isAllowedBrowserUrl(u, this.opts);
     await this.context.route('**/*', (route) => {
       const url = route.request().url();
-      if (allowed(url)) return route.continue();
-      pushCapped(this.logs.blocked, url);
-      return route.abort('blockedbyclient');
+      if (!allowed(url)) {
+        pushCapped(this.logs.blocked, url);
+        return route.abort('blockedbyclient');
+      }
+      // A redirect is followed without passing through here, so the tool also checks where the page ended up.
+      if (this.allowedOrigins && route.request().resourceType() === 'document') {
+        const origin = httpOrigin(url);
+        if (origin && !this.allowedOrigins.has(origin)) {
+          pushCapped(this.logs.notAllowed, url);
+          try {
+            this.refused.set(route.request().frame(), withoutFragment(url));
+          } catch {
+            // Not a frame's request (a service worker's, and those are blocked): nothing to show.
+          }
+          // A short page of our own instead of Chrome's error page: the address stays the blocked one, so the tool sees
+          // that the page moved and closes it, and a frame shows why it is empty. Nothing is requested from that origin.
+          return route.fulfill({ status: 403, contentType: 'text/html', body: NOT_ALLOWED_PAGE });
+        }
+      }
+      return route.continue();
+    });
+    // A redirect is followed without the route, so a frame refused before is no longer showing our notice once one starts.
+    this.context.on('request', (r) => {
+      if (r.resourceType() !== 'document' || !r.redirectedFrom()) return;
+      try {
+        this.refused.delete(r.frame());
+      } catch {
+        // Not a frame's request.
+      }
     });
     await this.context.routeWebSocket(/.*/, (ws) => {
       if (allowed(ws.url())) ws.connectToServer();
@@ -335,6 +408,16 @@ export class BrowserSession {
   /** Makes `page` the current page and collects its logs. Request blocking is set on the browser, so it covers every page. */
   private watch(page: Page): Page {
     this.page = page;
+    // What each frame shows, as it shows it (redirects included), so nothing loaded between two actions is missed.
+    page.on('framenavigated', (frame) => {
+      if (!this.allowedOrigins || this.page !== page) return;
+      const url = frame.url();
+      // Compared without the #fragment, which the frame's address keeps and a request's may not.
+      const notice = this.refused.get(frame) === withoutFragment(url);
+      this.refused.delete(frame);
+      const origin = httpOrigin(url);
+      if (origin && !notice && !this.allowedOrigins.has(origin)) this.unallowedShown.add(origin);
+    });
     page.on('console', (m) => pushCapped(this.logs.console, `[${m.type()}] ${m.text()}`));
     page.on('pageerror', (e) => pushCapped(this.logs.errors, e.message));
     page.on('requestfailed', (r) => {
@@ -347,3 +430,21 @@ export class BrowserSession {
     return page;
   }
 }
+
+function withoutFragment(url: string): string {
+  const hash = url.indexOf('#');
+  return hash < 0 ? url : url.slice(0, hash);
+}
+
+/** The origin of an http(s) URL, or undefined for other URLs (about:blank, data:). */
+function httpOrigin(raw: string): string | undefined {
+  try {
+    const u = new URL(raw);
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u.origin : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const NOT_ALLOWED_PAGE =
+  '<!doctype html><title>Not loaded</title><p>Not loaded by OWUI Agent: the user has not allowed the browser tool to use this local address and port.</p>';

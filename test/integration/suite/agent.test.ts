@@ -51,12 +51,16 @@ describe('OWUI Agent tools and agent loop (integration)', () => {
 
   beforeEach(() => {
     api.controller.newSession();
-    mock.requests.length = 0;
+    mock.reset();
   });
 
-  afterEach(() => {
+  afterEach(function () {
     if (approver) clearInterval(approver);
     approver = undefined;
+    // A reply this test scripted but never used means the test did not do what it set up. Checked only after a test
+    // that passed: a failing test leaves replies by nature, and a failing hook would skip the rest of the suite.
+    // (beforeEach clears them, so they can never answer the next test either way.)
+    if (this.currentTest?.state === 'passed') assert.equal(mock.pending(), 0, 'the test left scripted replies unused');
   });
 
   it('finds ripgrep inside the running VS Code', () => {

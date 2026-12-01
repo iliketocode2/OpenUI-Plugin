@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -122,8 +122,23 @@ describe('PathGuard', () => {
   });
 
   it('marks Git, VS Code and OWUI Agent configuration as control paths', () => {
-    for (const f of ['.git/config', '.git/hooks/pre-commit', '.vscode/settings.json', 'sub/.git/config', '.owui/memory/MEMORY.md', '.owui/skills/x/SKILL.md']) expect(guard.resolve(f).control, f).toBe(true);
-    for (const f of ['.gitignore', '.github/workflows/ci.yml', 'src/a.ts', 'docs/.vscodeignore', '.owuirc']) expect(guard.resolve(f).control, f).toBe(false);
+    for (const f of ['.git/config', '.git/hooks/pre-commit', '.vscode/settings.json', 'sub/.git/config', '.owui/memory/MEMORY.md', '.owui/skills/x/SKILL.md', 'AGENTS.md', 'agents.md', 'packages/web/AGENTS.md']) expect(guard.resolve(f).control, f).toBe(true);
+    for (const f of ['.gitignore', '.github/workflows/ci.yml', 'src/a.ts', 'docs/.vscodeignore', '.owuirc', 'MY_AGENTS.md', 'AGENTS.md.bak', 'AGENTS.md/notes.txt']) expect(guard.resolve(f).control, f).toBe(false);
+  });
+
+  it('protects the file the workspace AGENTS.md really is, under whatever name it is reached', async () => {
+    // Found in review: AGENTS.md hard-linked (or linked) to CLAUDE.md, and an edit of CLAUDE.md applied without asking.
+    await writeFile(path.join(ws, 'CLAUDE.md'), 'Use pnpm.');
+    expect(guard.resolve('CLAUDE.md').control).toBe(false);
+    await link(path.join(ws, 'CLAUDE.md'), path.join(ws, 'AGENTS.md'));
+    try {
+      expect(guard.resolve('CLAUDE.md')).toMatchObject({ control: true, instructions: true });
+      expect(guard.resolve('AGENTS.md')).toMatchObject({ control: true, instructions: true });
+      expect(guard.resolve('README.md').instructions).toBeUndefined();
+    } finally {
+      await rm(path.join(ws, 'AGENTS.md'), { force: true });
+      await rm(path.join(ws, 'CLAUDE.md'), { force: true });
+    }
   });
 
   it('treats a link to a sensitive file as sensitive', async () => {

@@ -79,8 +79,21 @@ export type TranscriptItem =
       kind: 'assistant';
       text: string;
       reasoning: string;
+      /** When the request was sent. */
       ts: number;
       streaming: boolean;
+      /** When the server's first response arrived (reset by a retry). Before it, the model is loading or reading. */
+      firstAt?: number;
+      /** When the reply ended (finished, stopped or failed). */
+      endedAt?: number;
+      /** About how many tokens the model reads before answering (the request as estimated before sending). */
+      promptTokens?: number;
+      /** Output tokens as the server counted them; absent when it reports no usage (the view estimates). */
+      outputTokens?: number;
+      /** While the model writes tool calls (which stream no text): the newest call's name and its argument
+       * characters so far, updated about once a second. */
+      toolName?: string;
+      toolChars?: number;
       interrupted?: string;
       stopped?: boolean;
     }
@@ -152,6 +165,11 @@ export interface WarmUpView {
   error?: string;
 }
 
+export interface QueuedMessage {
+  id: string;
+  text: string;
+}
+
 export interface ViewState {
   sessionId: string;
   connection: ConnectionView;
@@ -160,6 +178,8 @@ export interface ViewState {
   busy: boolean;
   mode: AgentMode;
   transcript: TranscriptItem[];
+  /** Messages the user sent while the agent works, waiting for its next step. */
+  queued?: QueuedMessage[];
   todos: TodoItem[];
   /** The agent finished without completing or updating the list. */
   todosStale?: boolean;
@@ -168,6 +188,9 @@ export interface ViewState {
   noticeAcknowledged: boolean;
   web: WebStatusView;
   warmUp?: WarmUpView;
+  /** The extension's clock when this state was made. Times in the state come from it; the view's own clock can differ
+   * (Remote SSH, WSL, Codespaces), so the view measures elapsed time against this one. */
+  now?: number;
 }
 
 export type ToWebview =
@@ -186,6 +209,8 @@ export type FromWebview =
   | { type: 'ready' }
   | { type: 'send'; text: string }
   | { type: 'stop' }
+  /** Takes back a queued message; with edit, its text returns to the message box. */
+  | { type: 'unqueue'; id: string; edit: boolean }
   | { type: 'selectModel'; id: string }
   | { type: 'setModelLocal'; id: string; local: boolean }
   | { type: 'setModelThinking'; id: string; thinking: boolean }
@@ -206,6 +231,8 @@ export type FromWebview =
   | { type: 'review'; id: string; absolute?: string; decision: 'keep' | 'revert' }
   | { type: 'openLink'; href: string }
   | { type: 'copyText'; text: string }
+  /** Insert at cursor on a code block: put the text in the active editor, replacing its selection. */
+  | { type: 'insertCode'; text: string }
   | { type: 'listHistory'; query: string }
   | { type: 'resumeSession'; id: string }
   | { type: 'renameSession'; id: string }

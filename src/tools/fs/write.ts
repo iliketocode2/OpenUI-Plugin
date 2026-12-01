@@ -1,5 +1,6 @@
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
+import { realPath } from '../../workspace/paths';
 import { fail, ok, type Tool, type ToolContext, type ToolResult } from '../types';
 import { changeSummary, computeDiff, countLines, decodeUtf8, plural } from './diffing';
 
@@ -163,6 +164,14 @@ export const editFileTool: Tool<EditArgs> = {
   title: (a) => `Edit ${a.path}`,
   async prepare(args, ctx) {
     const target = ctx.paths.resolve(args.path);
+    // Preparing an edit reads the file before anyone approves, and its errors ("not found", "occurs 3 times, lines …")
+    // would tell the model what a file outside the workspace or with secrets contains, one guess at a time, without a
+    // single prompt. So such a file is not looked at, not even whether it exists, until the user let read_file read it.
+    if ((target.zone === 'outside' || target.sensitive) && !ctx.approvedReads?.has(realPath(target.absolute))) {
+      return fail(
+        `To edit ${target.display}, read it first with read_file, which asks the user because the file is ${target.zone === 'outside' ? 'outside the workspace' : 'one that may hold secrets'}. edit_file does not look into it before then.`,
+      );
+    }
     const unsaved = unsavedChanges(ctx, target);
     if (unsaved) return unsaved;
     const before = await readExisting(target.absolute, target.display).catch((e: Error) => e);

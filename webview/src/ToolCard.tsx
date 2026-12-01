@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ApprovalDecision, TranscriptItem } from '../../src/shared/protocol';
 import { formatDuration } from '../../src/shared/format';
 import { post, returnFocusToComposer } from './api';
+import { forgetViewMemory, useViewMemory, wasOpenAtLoad } from './viewMemory';
 
 type ToolItem = Extract<TranscriptItem, { kind: 'tool' }>;
 
@@ -21,13 +22,24 @@ function defaultOpen(item: ToolItem): boolean {
   return false;
 }
 
+// Which cards are expanded is kept through the view being hidden and shown again.
 export function ToolCard({ item }: { item: ToolItem }) {
-  const [open, setOpen] = useState(() => defaultOpen(item));
+  // Only the user's own clicks are kept, with the status the card had then: a card collapsed while it ran must still
+  // open when its approval arrives, even if that happened while the view was hidden. The page opens and closes cards
+  // on its own as their status changes.
+  const [saved, setSaved] = useViewMemory<{ open: boolean; status: string } | undefined>(`${item.id}:open`, () => undefined);
+  const [open, setOpenUnsaved] = useState(() => (saved && saved.status === item.status ? saved.open : defaultOpen(item)));
+  const setOpen = (next: boolean) => {
+    setOpenUnsaved(next);
+    setSaved({ open: next, status: item.status });
+  };
   const prevStatus = useRef(item.status);
   useEffect(() => {
     if (prevStatus.current !== item.status) {
-      if (item.status === 'awaiting-approval' || item.status === 'error') setOpen(true);
-      if (item.status === 'done' && prevStatus.current === 'running' && !item.input) setOpen(false);
+      if (item.status === 'awaiting-approval' || item.status === 'error') setOpenUnsaved(true);
+      if (item.status === 'done' && prevStatus.current === 'running' && !item.input) setOpenUnsaved(false);
+      // Settled without the buttons here (Stop, a reload): what was typed for the approval no longer matters.
+      if (prevStatus.current === 'awaiting-approval') forgetViewMemory(`${item.id}:feedback`, `${item.id}:edited`);
       prevStatus.current = item.status;
     }
   }, [item.status, item.input]);
@@ -110,17 +122,24 @@ function Diff({ text }: { text: string }) {
 }
 
 function Approval({ id, approval }: { id: string; approval: NonNullable<ToolItem['approval']> }) {
-  const [feedback, setFeedback] = useState<string | undefined>(undefined);
-  const [edited, setEdited] = useState(approval.editable?.value ?? '');
+  // A reason half-typed for a denial and an edited value survive the view being hidden and shown again.
+  const [feedback, setFeedback] = useViewMemory<string | undefined>(`${id}:feedback`, () => undefined);
+  const [edited, setEdited] = useViewMemory(`${id}:edited`, () => approval.editable?.value ?? '');
   const allowRef = useRef<HTMLButtonElement>(null);
-  // Take focus only when nothing else has it. Moving it while the user types in the composer would let their next
-  // Space or Enter approve an action they have not read; the status region already announces the request.
+  // The reason box takes focus once, when the user opens it: not on every render, nor on its own after a reload.
+  const focusFeedback = useRef(false);
+  // Take focus only for a request that just arrived, and only when nothing else has focus. Moving it while the user
+  // types in the composer would let their next Space or Enter approve an action they have not read. A request that
+  // was already open when the view was shown again is not new: after a reload nothing has focus, so it would always
+  // take it, and one keypress would approve it unread. The status region announces new requests either way.
   useEffect(() => {
+    if (wasOpenAtLoad(id)) return;
     const active = document.activeElement;
     if (!active || active === document.body) allowRef.current?.focus();
   }, []);
   const decide = (decision: ApprovalDecision) => {
     post({ type: 'approve', id, decision: approval.editable && decision.decision !== 'deny' ? { ...decision, edited: edited.trim() } : decision });
+    forgetViewMemory(`${id}:feedback`, `${id}:edited`);
     returnFocusToComposer();
   };
   const danger = approval.warnings.length > 0 && approval.kind === 'command';
@@ -153,7 +172,13 @@ function Approval({ id, approval }: { id: string; approval: NonNullable<ToolItem
           <button class="btn btn-secondary" onClick={() => decide({ decision: 'deny' })}>
             Deny
           </button>
-          <button class="btn btn-secondary" onClick={() => setFeedback('')}>
+          <button
+            class="btn btn-secondary"
+            onClick={() => {
+              focusFeedback.current = true;
+              setFeedback('');
+            }}
+          >
             Deny with feedback…
           </button>
         </div>
@@ -174,7 +199,12 @@ function Approval({ id, approval }: { id: string; approval: NonNullable<ToolItem
             value={feedback}
             placeholder="Tell the agent what to do instead"
             onInput={(e) => setFeedback((e.target as HTMLTextAreaElement).value)}
-            ref={(el) => el?.focus()}
+            ref={(el) => {
+              if (el && focusFeedback.current) {
+                focusFeedback.current = false;
+                el.focus();
+              }
+            }}
           />
           <div class="actions">
             <button class="btn" type="submit" disabled={!feedback.trim()}>

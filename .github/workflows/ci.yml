@@ -32,15 +32,21 @@ jobs:
           cache: npm
 
       # The grep and glob tools use ripgrep; the unit tests fail rather than skip when CI cannot find it.
-      - name: Install ripgrep (Linux)
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y ripgrep
-      - name: Install ripgrep (macOS)
-        if: runner.os == 'macOS'
-        run: brew install ripgrep
-      - name: Install ripgrep (Windows)
-        if: runner.os == 'Windows'
-        run: choco install ripgrep -y --no-progress
+      # Package downloads fail now and then (a Homebrew bottle from ghcr.io did), so each install gets three tries.
+      - name: Install ripgrep
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Linux) install_rg() { sudo apt-get update && sudo apt-get install -y ripgrep; } ;;
+            macOS) install_rg() { brew install ripgrep; } ;;
+            Windows) install_rg() { choco install ripgrep -y --no-progress; } ;;
+          esac
+          for attempt in 1 2 3; do
+            install_rg && rg --version && exit 0
+            echo "::warning::Installing ripgrep failed (attempt $attempt of 3)"
+            sleep $((attempt * 20))
+          done
+          exit 1
 
       - name: Cache the VS Code test build
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -82,8 +88,18 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' && runner.os != 'Linux' }}
         run: npm run test:integration
       - name: Package
+        id: package
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run package
+      # The tests above ran the development build. This unpacks the .vsix, drives the installed Chrome with the packaged
+      # playwright-core and runs the integration tests against the unpacked extension, so a file the package leaves out
+      # fails here.
+      - name: Test the packaged extension (Linux)
+        if: ${{ !cancelled() && steps.package.outcome == 'success' && runner.os == 'Linux' }}
+        run: xvfb-run -a npm run test:vsix
+      - name: Test the packaged extension
+        if: ${{ !cancelled() && steps.package.outcome == 'success' && runner.os != 'Linux' }}
+        run: npm run test:vsix
       # The .vsix is the same on every platform; keep one, and only from a run where every check passed.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ success() && runner.os == 'Linux' }}

@@ -1,9 +1,13 @@
 import { render, type RefObject } from 'preact';
+import { memo } from 'preact/compat';
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'preact/hooks';
+import { isCommand } from '../../src/shared/commands';
 import { SOVEREIGNTY_NOTICE } from '../../src/shared/notice';
-import type { AgentMode, HistoryEntry, ToWebview, TranscriptItem, ViewState } from '../../src/shared/protocol';
-import { post, vscode } from './api';
-import { renderMarkdown } from './markdown';
+import type { AgentMode, HistoryEntry, QueuedMessage, ToWebview, TranscriptItem, ViewState } from '../../src/shared/protocol';
+import { post, returnFocusToComposer } from './api';
+import { codeOf, renderMarkdown } from './markdown';
+import { clock, extensionNow, replyProgress, setExtensionClock } from './progress';
+import { loadState, notePageState, saveState } from './viewMemory';
 import { HistoryPanel } from './History';
 import { ReviewCard, RewindControl } from './Review';
 import { SummaryCard } from './Summary';
@@ -34,6 +38,10 @@ function App() {
     return () => window.removeEventListener('message', onMessage);
   }, []);
 
+  // Times in the state come from the extension's clock, which can differ from this view's (see progress.ts).
+  setExtensionClock(state?.now);
+  // What the page found when it (re)loaded is not new to the user (see Approval's focus).
+  if (state) notePageState(state.transcript);
   const busy = state?.busy ?? false;
   const prevBusy = useRef(busy);
   const busyRef = useRef(busy);
@@ -77,6 +85,16 @@ function App() {
   useEffect(() => {
     if (waiting) setAnnouncement('The agent is waiting for your input.');
   }, [waiting]);
+  // Queued messages appear and disappear without focus moving, so say what happened to them.
+  const queuedCount = state?.queued?.length ?? 0;
+  const userCount = state?.transcript.filter((t) => t.kind === 'user').length ?? 0;
+  const prevQueue = useRef({ queued: queuedCount, users: userCount });
+  useEffect(() => {
+    const prev = prevQueue.current;
+    if (queuedCount > prev.queued) setAnnouncement('Message queued. The agent gets it before its next step.');
+    else if (queuedCount < prev.queued && userCount > prev.users) setAnnouncement('Your queued message was sent to the agent.');
+    prevQueue.current = { queued: queuedCount, users: userCount };
+  }, [queuedCount, userCount]);
   useEffect(() => {
     if (busy && !prevBusy.current) setAnnouncement('Agent is working.');
     if (!busy && prevBusy.current) {
@@ -101,11 +119,13 @@ function App() {
           onClose={closeHistory}
         />
       ) : (
-        <Transcript items={state.transcript} busy={busy} planReady={planReady(state)} />
+        <Transcript items={state.transcript} busy={busy} planReady={planReady(state)} warming={state.warmUp?.status === 'warming'} />
       )}
       <TodoPanel todos={state.todos} stale={!!state.todosStale && !busy} />
       <Composer
         busy={busy}
+        queued={state.queued ?? []}
+        waitingForYou={busy && state.transcript.some((t) => (t.kind === 'tool' && t.status === 'awaiting-approval') || (t.kind === 'question' && t.status === 'open'))}
         disabled={!state.selectedModel}
         warming={state.warmUp?.status === 'warming'}
         mode={state.mode}
@@ -206,16 +226,11 @@ function WebBadge({ web }: { web: ViewState['web'] }) {
   );
 }
 
-function clock(ms: number): string {
-  const s = Math.max(0, Math.floor(ms / 1000));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-}
-
 function WarmUpChip({ warm, model }: { warm: NonNullable<ViewState['warmUp']>; model: string }) {
-  const [now, setNow] = useState(() => Date.now());
+  const [now, setNow] = useState(() => extensionNow());
   useEffect(() => {
     if (warm.status !== 'warming') return undefined;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
+    const timer = setInterval(() => setNow(extensionNow()), 1000);
     return () => clearInterval(timer);
   }, [warm.status, warm.startedAt]);
   if (warm.status === 'failed') {
@@ -334,10 +349,9 @@ function planReady(state: ViewState): boolean {
   return last?.kind === 'assistant' && !last.streaming && !last.stopped && !!last.text.trim();
 }
 
-function Transcript({ items, busy, planReady }: { items: TranscriptItem[]; busy: boolean; planReady: boolean }) {
+function Transcript({ items, busy, planReady, warming }: { items: TranscriptItem[]; busy: boolean; planReady: boolean; warming: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
-  const firstReplyId = items.find((t) => t.kind === 'assistant')?.id;
   const onScroll = () => {
     const el = ref.current;
     if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
@@ -358,7 +372,7 @@ function Transcript({ items, busy, planReady }: { items: TranscriptItem[]; busy:
     <main class="transcript" ref={ref} onScroll={onScroll} onClick={onClick} aria-label="Conversation" tabIndex={0}>
       {!items.length && <p class="empty">Ask a question to start.</p>}
       {items.map((item) => (
-        <Item key={item.id} item={item} busy={busy} firstReply={item.id === firstReplyId} />
+        <Item key={item.id} item={item} busy={busy} warming={warming} />
       ))}
       {planReady && (
         <div class="plan-actions">
@@ -376,7 +390,9 @@ function time(ts: number): string {
   return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
-function Item({ item, busy, firstReply }: { item: TranscriptItem; busy: boolean; firstReply: boolean }) {
+/** Unchanged items keep their identity in the state (see reducer), so while a reply streams only that reply re-renders,
+ * not every earlier message, tool card and diff of a long session. */
+const Item = memo(function Item({ item, busy, warming }: { item: TranscriptItem; busy: boolean; warming: boolean }) {
   switch (item.kind) {
     case 'user':
       return (
@@ -390,7 +406,7 @@ function Item({ item, busy, firstReply }: { item: TranscriptItem; busy: boolean;
         </article>
       );
     case 'assistant':
-      return <AssistantItem item={item} firstReply={firstReply} />;
+      return <AssistantItem item={item} warming={warming} />;
     case 'tool':
       return <ToolCard item={item} />;
     case 'question':
@@ -448,32 +464,56 @@ function Item({ item, busy, firstReply }: { item: TranscriptItem; busy: boolean;
         </div>
       );
   }
-}
+});
 
-function AssistantItem({ item, firstReply }: { item: Extract<TranscriptItem, { kind: 'assistant' }>; firstReply: boolean }) {
-  const html = useMemo(() => renderMarkdown(item.text), [item.text]);
+function AssistantItem({ item, warming }: { item: Extract<TranscriptItem, { kind: 'assistant' }>; warming: boolean }) {
+  // While streaming, the whole answer would be parsed again for every chunk (every 40 ms), which grows with its length.
+  const shown = useThrottled(item.text, item.streaming ? MARKDOWN_STREAM_MS : 0);
+  const html = useMemo(() => renderMarkdown(shown, { codeActions: !item.streaming }), [shown, item.streaming]);
   const thinking = item.streaming && !item.text;
+  // A once-a-second tick while the reply streams, for the clock and the rate.
+  const [now, setNow] = useState(() => extensionNow());
+  useEffect(() => {
+    if (!item.streaming) return undefined;
+    setNow(extensionNow());
+    const timer = setInterval(() => setNow(extensionNow()), 1000);
+    return () => clearInterval(timer);
+  }, [item.streaming]);
+  const progress = replyProgress(item, item.streaming ? Math.max(now, extensionNow()) : now, warming);
   return (
     <article class="msg msg-assistant" aria-label="Assistant" aria-busy={item.streaming}>
       <div class="msg-head">
         <span class="who">Assistant</span>
         <time>{time(item.ts)}</time>
         {item.stopped && <span class="tag">Stopped</span>}
+        {!item.streaming && progress && (
+          <span class="reply-stats" title={progress.detail}>
+            {progress.label}
+            {progress.rate && ` · ${progress.rate}`}
+            <span class="sr-only">. {progress.detail}</span>
+          </span>
+        )}
         {!item.streaming && item.text.trim() && <CopyButton text={item.text} />}
       </div>
       {item.reasoning && (
         <details class="reasoning">
-          <summary>{thinking ? 'Thinking…' : `Reasoning (${formatTokens(Math.round(item.reasoning.length / 4))} tokens approx.)`}</summary>
+          <summary>{thinking ? 'Reasoning' : `Reasoning (${formatTokens(Math.round(item.reasoning.length / 4))} tokens approx.)`}</summary>
           <div class="reasoning-body plain">{item.reasoning}</div>
         </details>
       )}
-      {thinking && !item.reasoning && (
-        <div class="pending">
-          {/* The server loads the model and reads the agent's instructions before the first reply, so it is the slowest. */}
-          {firstReply ? 'Waiting for the model… The first reply always takes the longest while the server loads it.' : 'Waiting for the model…'}
+      {item.streaming && progress && (
+        <div class="pending reply-progress" title={progress.detail}>
+          <span class="spinner" aria-hidden="true" />
+          {/* Announced when the phase changes (waiting, thinking, writing); the ticking numbers are not. */}
+          <span role="status">{progress.label}…</span>
+          {/* The ticking numbers are for sight; screen readers get the stable label. */}
+          <span class="reply-clock" aria-hidden="true">
+            {progress.clock}
+            {progress.rate && ` · ${progress.rate}`}
+          </span>
         </div>
       )}
-      {item.text && <div class="msg-body markdown" dangerouslySetInnerHTML={{ __html: html }} />}
+      {item.text && <div class="msg-body markdown" onClick={onCodeAction} dangerouslySetInnerHTML={{ __html: html }} />}
       {item.interrupted && <div class="interrupted">{item.interrupted}</div>}
     </article>
   );
@@ -511,6 +551,8 @@ const MODES: { id: AgentMode; label: string; hint: string }[] = [
 
 function Composer({
   busy,
+  queued,
+  waitingForYou,
   disabled,
   warming,
   mode,
@@ -519,6 +561,10 @@ function Composer({
   insertRef,
 }: {
   busy: boolean;
+  /** Messages sent while the agent works, delivered before its next step. */
+  queued: QueuedMessage[];
+  /** An approval or question is open, so the agent's next step waits for the user's answer first. */
+  waitingForYou: boolean;
   disabled: boolean;
   warming: boolean;
   mode: AgentMode;
@@ -527,11 +573,11 @@ function Composer({
   inputRef: RefObject<HTMLTextAreaElement>;
   insertRef: RefObject<(text: string) => void>;
 }) {
-  const saved = useMemo(() => (vscode.getState() as { draft?: string; sent?: string[] } | undefined) ?? {}, []);
+  const saved = useMemo(() => loadState(), []);
   const [text, setText] = useState(saved.draft ?? '');
   const [sent, setSent] = useState<string[]>(() => (Array.isArray(saved.sent) ? saved.sent.filter((s) => typeof s === 'string') : []));
   const recall = useRef<Recall>(IDLE);
-  useEffect(() => vscode.setState({ draft: text, sent }), [text, sent]);
+  useEffect(() => saveState({ draft: text, sent }), [text, sent]);
   // Messages sent from this view, then any older ones in the open conversation (after a resume, for example).
   const entries = useMemo(() => pastMessages.reduceRight((acc, m) => (acc.includes(m) ? acc : [...acc, m]), sent), [sent, pastMessages]);
   insertRef.current = (insert: string) => {
@@ -546,8 +592,10 @@ function Composer({
     inputRef.current?.focus();
   };
   const currentMode = MODES.find((m) => m.id === mode) ?? MODES[0]!;
+  // While the agent works, sending queues the message for its next step; commands only work when it is idle.
+  const command = isCommand(text);
   const send = () => {
-    if (busy || disabled || !text.trim()) return;
+    if (disabled || !text.trim() || (busy && command)) return;
     post({ type: 'send', text });
     // Resending a recalled message keeps the draft typed before Up, one entry below it.
     const shown = recall.current;
@@ -581,6 +629,40 @@ function Composer({
   };
   return (
     <footer class="composer">
+      {queued.length > 0 && (
+        <div class="queued">
+          <ul class="queued-list" aria-label="Queued messages">
+            {queued.map((q) => (
+              <li key={q.id} class="queued-item">
+                <span class="queued-text" title={q.text}>
+                  {q.text}
+                </span>
+                <button
+                  class="btn btn-small btn-secondary"
+                  title="Take it back into the message box"
+                  aria-label={`Edit queued message: ${q.text.slice(0, 60)}`}
+                  onClick={() => post({ type: 'unqueue', id: q.id, edit: true })}
+                >
+                  Edit
+                </button>
+                <button
+                  class="btn btn-small btn-secondary"
+                  title="Don't send it"
+                  aria-label={`Remove queued message: ${q.text.slice(0, 60)}`}
+                  onClick={() => {
+                    post({ type: 'unqueue', id: q.id, edit: false });
+                    // The button goes away with the message; keep the keyboard in the composer, not on the page body.
+                    inputRef.current?.focus();
+                  }}
+                >
+                  Remove
+                </button>
+              </li>
+            ))}
+          </ul>
+          <p class="queued-note">{waitingForYou ? 'Sent once you answer the request above.' : 'Sent to the agent before its next step.'}</p>
+        </div>
+      )}
       <label class="sr-only" for="prompt">
         Message
       </label>
@@ -592,6 +674,8 @@ function Composer({
         placeholder={
           disabled
             ? 'No model to send to yet. Connect to Open WebUI and pick a model above.'
+            : busy
+            ? 'Steer the agent: your message is sent before its next step (Ctrl+Enter). Esc stops it.'
             : warming
             ? 'The model is loading. You can send now; the reply starts once it has loaded.'
             : 'Ask anything (Ctrl+Enter to send, /plan to plan first, /compact to shrink the context)'
@@ -617,14 +701,22 @@ function Composer({
             </option>
           ))}
         </select>
-        <span class="hint">{busy ? 'Esc to stop' : 'Ctrl+Enter to send'}</span>
-        {busy ? (
-          <button class="btn btn-danger" onClick={() => post({ type: 'stop' })}>
+        <span class="hint">{busy ? (command ? 'Commands work once the agent stops' : 'Ctrl+Enter to queue, Esc to stop') : 'Ctrl+Enter to send'}</span>
+        {busy && (
+          <button
+            class="btn btn-danger"
+            onClick={() => {
+              post({ type: 'stop' });
+              // The button goes away when the agent stops; keep the keyboard in the message box, not on the page body.
+              returnFocusToComposer();
+            }}
+          >
             Stop
           </button>
-        ) : (
-          <button class="btn" onClick={send} disabled={disabled || !text.trim()}>
-            Send
+        )}
+        {(!busy || text.trim()) && (
+          <button class="btn" onClick={send} disabled={disabled || !text.trim() || (busy && command)} title={busy ? 'Sent to the agent before its next step, without stopping it' : undefined}>
+            {busy ? 'Queue' : 'Send'}
           </button>
         )}
       </div>
@@ -633,3 +725,52 @@ function Composer({
 }
 
 render(<App />, document.getElementById('root')!);
+
+/** How often a streaming answer's Markdown is rendered again. */
+const MARKDOWN_STREAM_MS = 150;
+
+/** `value`, updated at most every `ms` (immediately when `ms` is 0, as for a finished answer). */
+function useThrottled<T>(value: T, ms: number): T {
+  const [shown, setShown] = useState(value);
+  const last = useRef(0);
+  useEffect(() => {
+    if (ms <= 0) {
+      setShown(value);
+      return undefined;
+    }
+    const wait = Math.max(0, last.current + ms - Date.now());
+    const timer = setTimeout(() => {
+      last.current = Date.now();
+      setShown(value);
+    }, wait);
+    return () => clearTimeout(timer);
+  }, [value, ms]);
+  return ms <= 0 ? value : shown;
+}
+
+/** Copy and Insert at cursor on a code block of an answer (see renderMarkdown). The buttons are part of the rendered
+ * HTML, so one handler on the message serves them all. */
+function onCodeAction(e: MouseEvent): void {
+  const button = (e.target as Element | null)?.closest('button[data-code-action]');
+  if (!button) return;
+  const code = codeOf(button);
+  if (!code) return;
+  const action = button.getAttribute('data-code-action');
+  // Insert moves to the editor, which shows the result (or VS Code says why it could not); only Copy needs a word here.
+  if (action === 'insert') {
+    post({ type: 'insertCode', text: code });
+    return;
+  }
+  if (action !== 'copy') return;
+  post({ type: 'copyText', text: code });
+  // Brief confirmation on the button itself, for screen readers too (the accessible name is what they read).
+  const label = button.textContent;
+  const name = button.getAttribute('aria-label');
+  button.textContent = 'Copied';
+  button.setAttribute('aria-label', 'Copied');
+  setTimeout(() => {
+    if (!button.isConnected) return;
+    button.textContent = label;
+    if (name) button.setAttribute('aria-label', name);
+  }, 1500);
+}
