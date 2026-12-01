@@ -25,7 +25,7 @@ What the extension cannot guarantee:
 - **Chat panel** with streaming Markdown, code highlighting, collapsible reasoning, timestamps and a context-usage meter.
 - **Steer while it works.** Send a message while the agent is busy, without stopping it. It waits above the message box, where you can edit or remove it, and reaches the agent before its next step.
 - **Live progress.** While a reply is on its way, it shows what it waits for (the model loading, or reading the request), a clock, and what the model is doing (thinking, writing, writing a tool call) with its speed in tokens per second. Afterwards its header shows the time taken.
-- **Code blocks you can use.** Every complete code block in an answer has **Copy** and **Insert at cursor**, which puts the code where your cursor is in the editor.
+- **Code blocks you can use.** Every complete fenced code block in a finished answer has **Copy** and **Insert at cursor**, which puts the code where your cursor is in the editor.
 - **Agent loop** with tools to read, list, find and search files (ripgrep), write and edit files, run commands (Git Bash, PowerShell, cmd, bash, zsh), manage background processes (dev servers), view images, keep a task list, and ask you questions.
 - **Permission modes:**
   - **Plan:** read-only. The agent investigates and asks questions, then replies with a plan. `/plan <task>` switches to Plan mode and sends the task; **Implement this plan**, under the agent's answer, switches back to your earlier mode and asks the agent to carry the plan out.
