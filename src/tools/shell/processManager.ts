@@ -34,6 +34,8 @@ interface Entry extends ManagedProcess {
   exitedAt?: number;
   /** run_command is done with it, but it stays listed while what it left in the background runs. */
   forgotten?: boolean;
+  /** Something it started held its output after the shell exited: the sign that it left a process running on purpose. */
+  lingered?: boolean;
   /** Resolves once the output is complete: when the streams close, or shortly after the shell exits. */
   done: Promise<void>;
   listeners: Set<() => void>;
@@ -54,14 +56,18 @@ const BUFFER_CHARS = 200_000;
 const CLOSE_GRACE_MS = 500;
 /** How much of the latest output a wait_for pattern is tested against. */
 const WAIT_FOR_WINDOW = 16_000;
-/** Finished commands remembered for the sweep when the session ends; older ones are assumed to have nothing left. */
+/** Kill targets of finished commands remembered for the sweep when the session ends; older ones are assumed to have
+ * nothing left. */
 const FINISHED_LIMIT = 300;
 
 /** Starts, watches and stops every command the agent runs, in the foreground or the background. */
 export class ProcessManager {
   private readonly procs = new Map<string, Entry>();
-  /** Shells of finished run_command calls. A command can start something that outlives it without holding its output
-   * (`start "" server` on Windows, `nohup server > log &`), so the sweep when the session ends covers these too. */
+  /** Shells of finished run_command calls that left something holding their output (`start /b server`, `server &`),
+   * for the sweep when the session ends: what they left may have started more that does not hold it. Commands that
+   * left nothing holding their output are not swept. What they started on its own (`start "" https://…` opening the
+   * user's browser, a document opened in its app, a daemon the user's terminals share) is no longer the agent's, and
+   * stopping it could lose the user's work. */
   private finished: KillTarget[] = [];
   private seq = 0;
   private foregroundSeq = 0;
@@ -151,6 +157,7 @@ export class ProcessManager {
             if (settled) return;
             // Keep reading (a full pipe would block the leftover process), but stop it holding the extension open.
             entry.lingering = true;
+            entry.lingered = true;
             for (const [stream] of streams) (stream as { unref?: () => void } | null)?.unref?.();
             settle();
           }, CLOSE_GRACE_MS).unref();
@@ -243,7 +250,7 @@ export class ProcessManager {
   }
 
   /** Drops a finished run_command call from the table. One that left something running stays listed, so the process
-   * tool can stop it, until that exits; either way the session-end sweep covers it. */
+   * tool can stop it, until that exits; the session-end sweep covers it either way. */
   forget(id: string): void {
     const entry = this.procs.get(id);
     if (!entry) return;
@@ -251,10 +258,12 @@ export class ProcessManager {
     if (!entry.lingering) this.retire(entry);
   }
 
-  /** Moves a finished command from the table to the list the session-end sweep goes through. */
+  /** Moves a finished command from the table, to the list the session-end sweep goes through if it left something
+   * holding its output (see finished). */
   private retire(entry: Entry): void {
     if (this.procs.get(entry.id) !== entry) return;
     this.procs.delete(entry.id);
+    if (!entry.lingered) return;
     this.finished.push(...this.targets(entry, false));
     if (this.finished.length > FINISHED_LIMIT) this.finished.splice(0, this.finished.length - FINISHED_LIMIT);
   }

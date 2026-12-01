@@ -209,17 +209,22 @@ describe('processes a command leaves running', () => {
     expect(await gone(pid)).toBe(true);
   });
 
-  it.skipIf(process.platform !== 'win32')('Windows: the end of the session stops what a finished command started detached', async () => {
-    const k = await keeper('server-detached');
+  it.skipIf(process.platform !== 'win32')('Windows: the end of the session leaves alone what a finished command started detached', async () => {
+    // Like `start "" https://…` opening the user's browser, or a document opened in its app. Found in the 0.7.0 review:
+    // the sweep force-closed those, with whatever the user had open in them.
+    const k = await keeper('detached');
     // Started without the shell's output handles, so nothing marks the command as having left something behind.
     const ps = `Start-Process -WindowStyle Hidden -FilePath ${node} -ArgumentList '"${k.script}"','"${k.pidFile}"'`;
     const r = await env.run(runCommandTool, { command: ps, description: 'Start detached', shell: 'powershell' });
     expect(r.isError, r.content).toBeFalsy();
     const pid = await k.pid();
-    expect(alive(pid)).toBe(true);
-    expect(env.processes.list()).toEqual([]);
-    await env.processes.stopAll();
-    expect(await gone(pid)).toBe(true);
+    try {
+      expect(env.processes.list()).toEqual([]);
+      await env.processes.stopAll();
+      expect(alive(pid)).toBe(true);
+    } finally {
+      process.kill(pid);
+    }
   });
 
   it.skipIf(!availableShells().includes('gitbash'))('Git Bash: stops a server put in the background with &', async () => {
@@ -247,15 +252,19 @@ describe('processes a command leaves running', () => {
     }
   });
 
-  it.skipIf(!availableShells().includes('gitbash'))('Git Bash: stops a server put in the background with its output redirected', async () => {
-    const k = await keeper('server-redirect');
+  it.skipIf(!availableShells().includes('gitbash'))('Git Bash: the end of the session leaves alone a process started with its output redirected', async () => {
+    const k = await keeper('redirect');
     const posix = (p: string) => p.replace(/\\/g, '/');
-    // Not holding the command's output, so the command counts as finished and only the session-end sweep finds it.
-    const r = await env.run(runCommandTool, { command: `${node} "${posix(k.script)}" "${posix(k.pidFile)}" > /dev/null 2>&1 & echo started`, description: 'Redirected server', shell: 'gitbash' });
+    // Not holding the command's output, so the command counts as finished, with nothing left behind.
+    const r = await env.run(runCommandTool, { command: `${node} "${posix(k.script)}" "${posix(k.pidFile)}" > /dev/null 2>&1 & echo started`, description: 'Redirected process', shell: 'gitbash' });
     expect(r.content).not.toMatch(/listed as/);
     const pid = await k.pid();
-    await env.processes.stopAll();
-    expect(await gone(pid)).toBe(true);
+    try {
+      await env.processes.stopAll();
+      expect(alive(pid)).toBe(true);
+    } finally {
+      process.kill(pid);
+    }
   });
 
   it.skipIf(!availableShells().includes('gitbash'))("Git Bash: the line that records the shell's ID leaves line numbers and variables as they were", async () => {
@@ -279,13 +288,16 @@ describe('processes a command leaves running', () => {
     expect(snapshots).toBe(1);
   });
 
-  it.skipIf(process.platform === 'win32')('POSIX: the end of the session stops a nohup server that does not hold the output', async () => {
-    const k = await keeper('server-nohup');
-    await env.run(runCommandTool, { command: `nohup ${node} "${k.script}" "${k.pidFile}" > /dev/null 2>&1 &`, description: 'nohup server' });
+  it.skipIf(process.platform === 'win32')('POSIX: the end of the session leaves alone a nohup process that does not hold the output', async () => {
+    const k = await keeper('nohup');
+    await env.run(runCommandTool, { command: `nohup ${node} "${k.script}" "${k.pidFile}" > /dev/null 2>&1 &`, description: 'nohup process' });
     const pid = await k.pid();
-    expect(alive(pid)).toBe(true);
-    await env.processes.stopAll();
-    expect(await gone(pid)).toBe(true);
+    try {
+      await env.processes.stopAll();
+      expect(alive(pid)).toBe(true);
+    } finally {
+      process.kill(pid);
+    }
   });
 });
 

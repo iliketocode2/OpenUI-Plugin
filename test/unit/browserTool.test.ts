@@ -94,6 +94,11 @@ describe('browser tools in the agent loop', () => {
       '/redirect': (r) => r.writeHead(302, { Location: otherUrl }).end(),
       // A frame whose own address is allowed but redirects to the other app (a single sign-on setup, an open redirect).
       '/frame-redirect': (r) => r.writeHead(200, { 'Content-Type': 'text/html' }).end('<title>SSO</title><p>allowed page</p><iframe src="/redirect"></iframe>'),
+      // The same frame, added after the page has loaded: it loads between two actions, not during one.
+      '/late-frame': (r) =>
+        r
+          .writeHead(200, { 'Content-Type': 'text/html' })
+          .end('<title>Late</title><p>allowed page</p><script>setTimeout(() => document.body.append(Object.assign(document.createElement("iframe"), { src: "/redirect" })), 500)</script>'),
     };
     const allowedApp = http.createServer((q, r) => (pages[q.url ?? ''] ?? ((res: http.ServerResponse) => res.writeHead(404).end()))(r));
     await new Promise<void>((r) => allowedApp.listen(0, '127.0.0.1', () => r()));
@@ -109,14 +114,20 @@ describe('browser tools in the agent loop', () => {
         call('browser', { action: 'logs' }),
         call('browser', { action: 'navigate', url: `${base}/frame-redirect` }),
         call('browser', { action: 'screenshot' }),
+        call('browser', { action: 'navigate', url: `${base}/late-frame` }),
+        // The model takes its time, and the frame loads meanwhile.
+        { ...call('browser', { action: 'read_text' }), headersDelayMs: 1500 },
         say('done'),
       );
       await h.session.send('look', h.ctx);
-      const results = [1, 2, 3, 4, 5, 6, 7, 8].map((i) => String(body(i).messages.at(-1)!.content));
+      const results = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((i) => String(body(i).messages.at(-1)!.content));
       // Found in the final review: a frame that redirects is loaded without the request check, so the page is closed
       // instead (and nothing it showed is returned).
       expect(results[6]).toMatch(/The page loaded http:\/\/127\.0\.0\.1:\d+ \(in a frame or through a redirect\), which the user has not allowed the browser tool to use, so the page was closed/);
       expect(results[7]).not.toMatch(/OTHER-APP/);
+      // Found in the 0.7.0 review: a frame that loaded between two actions was forgotten before the second one.
+      expect(results[8]).toMatch(/Loaded http:\/\/127\.0\.0\.1:\d+\/late-frame/);
+      expect(results[9]).toMatch(/The page loaded http:\/\/127\.0\.0\.1:\d+ \(in a frame or through a redirect\).*the result of read_text was discarded/);
       for (const text of results) expect(text).not.toMatch(/OTHER-APP-SECRET|OTHER-APP-LOG|Title: Admin/);
       // The framed app was not loaded, and the frame says why.
       expect(results[0]).toMatch(/Pages not loaded because the user has not allowed their local address and port:\n- http:\/\/127\.0\.0\.1:\d+\//);
