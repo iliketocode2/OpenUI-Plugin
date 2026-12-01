@@ -146,6 +146,9 @@ export class BrowserSession {
   async navigate(url: string, timeoutMs = 30_000): Promise<{ status: number | undefined; url: string; title: string }> {
     const err = navigationError(url, this.opts);
     if (err) throw new Error(err);
+    // A new page: what the previous one showed no longer counts against it (but its console output, which may come
+    // from a frame that showed such an origin, goes too).
+    this.forgetUnallowed();
     const page = await this.ensure();
     let response;
     try {
@@ -205,6 +208,8 @@ export class BrowserSession {
    * reports the failure, and that late commit can interrupt this navigation while leaving it pending, to replace the
    * next page the agent opens. So check where the page really is, and try again. */
   private async reset(page: Page): Promise<void> {
+    // The page is going blank: nothing it showed counts against the next action (see navigate).
+    this.forgetUnallowed();
     for (let attempt = 0; attempt < 3; attempt++) {
       await page.goto('about:blank', { waitUntil: 'load', timeout: 10_000 }).catch(() => undefined);
       if (page.url() === 'about:blank') return;
@@ -258,6 +263,13 @@ export class BrowserSession {
     section('Blocked requests to non-local hosts', this.logs.blocked);
     section('Pages not loaded because the user has not allowed their local address and port', this.logs.notAllowed);
     return parts.join('\n\n');
+  }
+
+  /** Forgets the origins not allowed that the page showed, with the logs that may hold their console output. */
+  private forgetUnallowed(): void {
+    if (!this.unallowedShown.size) return;
+    this.unallowedShown.clear();
+    this.clearLogs();
   }
 
   private clearLogs(): void {
@@ -363,7 +375,7 @@ export class BrowserSession {
         if (origin && !this.allowedOrigins.has(origin)) {
           pushCapped(this.logs.notAllowed, url);
           try {
-            this.refused.set(route.request().frame(), url);
+            this.refused.set(route.request().frame(), withoutFragment(url));
           } catch {
             // Not a frame's request (a service worker's, and those are blocked): nothing to show.
           }
@@ -400,7 +412,8 @@ export class BrowserSession {
     page.on('framenavigated', (frame) => {
       if (!this.allowedOrigins || this.page !== page) return;
       const url = frame.url();
-      const notice = this.refused.get(frame) === url;
+      // Compared without the #fragment, which the frame's address keeps and a request's may not.
+      const notice = this.refused.get(frame) === withoutFragment(url);
       this.refused.delete(frame);
       const origin = httpOrigin(url);
       if (origin && !notice && !this.allowedOrigins.has(origin)) this.unallowedShown.add(origin);
@@ -416,6 +429,11 @@ export class BrowserSession {
     });
     return page;
   }
+}
+
+function withoutFragment(url: string): string {
+  const hash = url.indexOf('#');
+  return hash < 0 ? url : url.slice(0, hash);
 }
 
 /** The origin of an http(s) URL, or undefined for other URLs (about:blank, data:). */

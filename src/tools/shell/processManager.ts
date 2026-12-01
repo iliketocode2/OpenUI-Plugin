@@ -263,7 +263,8 @@ export class ProcessManager {
   private retire(entry: Entry): void {
     if (this.procs.get(entry.id) !== entry) return;
     this.procs.delete(entry.id);
-    if (!entry.lingered) return;
+    // A shell still running here was stopped (a timeout, a cancel) but had not exited yet: it may still leave something.
+    if (!entry.lingered && entry.exitCode !== undefined) return;
     this.finished.push(...this.targets(entry, false));
     if (this.finished.length > FINISHED_LIMIT) this.finished.splice(0, this.finished.length - FINISHED_LIMIT);
   }

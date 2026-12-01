@@ -74,7 +74,7 @@ code --install-extension owui-agent-*.vsix
 
 - **A full agent loop**: reads, searches (ripgrep) and edits files, runs commands in Git Bash, PowerShell, cmd, bash or zsh, manages dev servers, views images, keeps a task list and asks you questions.
 - **Steer while it works**: send a message while the agent is busy, without stopping it. It waits above the message box, where you can edit or remove it, and reaches the agent before its next step.
-- **Code blocks you can use**: every code block in an answer has **Copy** and **Insert at cursor**, which puts the code where your cursor is in the editor.
+- **Code blocks you can use**: every complete code block in a finished answer has **Copy** and **Insert at cursor**, which puts the code where your cursor is in the editor.
 - **Four permission modes**: Plan (read-only), Ask before edits (the default), Auto-accept edits, and Auto-accept with a review of every changed file at the end.
 - **Project memory and skills**: loads `AGENTS.md` and `.owui/memory/` at the start of each session; skills are folders with a `SKILL.md` that the model loads when relevant.
 - **Smart context**: compacts long conversations automatically or with `/compact`, and detects when the server cut a prompt short.
@@ -142,7 +142,7 @@ The browser tool uses a throwaway profile, blocks every request to a non-local h
 - **CPU-only machines are slow**: each step can take minutes. Turning off **Thinking** in the header helps a lot.
 - **The safety checks are a guardrail, not a sandbox.** Read approvals before you allow them.
 - **Rewind covers the agent's own edits**, not files that commands changed (installs, generators, `rm`). Use Git for those.
-- **Ending a session stops the servers the agent's commands left running.** Starting a new session, opening another from history or closing VS Code stops what the agent started with `start_process`, and anything a command left running in the background that still holds its output (`npm run dev &`, `start /b`), so nothing keeps holding a port. A program a command started fully on its own is left alone, so you don't lose work in it: a browser window or document it opened, a daemon such as Gradle or adb, or a process started with `nohup`, `Start-Process` or with its output redirected to a file. To stop one of those, ask the agent or stop it yourself. To keep a server running after the session, start it yourself in a terminal.
+- **Ending a session stops the servers the agent's commands left running.** Starting a new session, opening another from history or closing VS Code stops what the agent started with `start_process`, and anything a command left running in the background that still holds its output (`npm run dev &`, `start /b`), so nothing keeps holding a port. A program a command started fully on its own is left alone, so you don't lose work in it: a browser window or document it opened, a daemon such as Gradle or adb, or a process started with `nohup`, `Start-Process` or with its output redirected to a file. To stop one of those, close it yourself. To keep a server running after the session, start it yourself in a terminal.
 - **Open a folder for real work.** With no folder open, the agent works in its scratchpad, and allow-listed commands ask every time there, because the agent writes the scratchpad's files without asking.
 - **Tested on Windows 11.** CI runs every test on Windows, macOS and Linux, but it hasn't been used on a real Mac or Linux machine yet.
 

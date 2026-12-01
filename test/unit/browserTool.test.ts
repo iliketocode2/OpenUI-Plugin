@@ -117,10 +117,13 @@ describe('browser tools in the agent loop', () => {
         call('browser', { action: 'navigate', url: `${base}/late-frame` }),
         // The model takes its time, and the frame loads meanwhile.
         { ...call('browser', { action: 'read_text' }), headersDelayMs: 1500 },
+        // Again, but the agent then opens another page: that page is fine, and the frame's console output is gone.
+        call('browser', { action: 'navigate', url: `${base}/late-frame` }),
+        { ...call('browser', { action: 'navigate', url: `${base}/moves` }), headersDelayMs: 1500 },
         say('done'),
       );
       await h.session.send('look', h.ctx);
-      const results = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((i) => String(body(i).messages.at(-1)!.content));
+      const results = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((i) => String(body(i).messages.at(-1)!.content));
       // Found in the final review: a frame that redirects is loaded without the request check, so the page is closed
       // instead (and nothing it showed is returned).
       expect(results[6]).toMatch(/The page loaded http:\/\/127\.0\.0\.1:\d+ \(in a frame or through a redirect\), which the user has not allowed the browser tool to use, so the page was closed/);
@@ -128,6 +131,7 @@ describe('browser tools in the agent loop', () => {
       // Found in the 0.7.0 review: a frame that loaded between two actions was forgotten before the second one.
       expect(results[8]).toMatch(/Loaded http:\/\/127\.0\.0\.1:\d+\/late-frame/);
       expect(results[9]).toMatch(/The page loaded http:\/\/127\.0\.0\.1:\d+ \(in a frame or through a redirect\).*the result of read_text was discarded/);
+      expect(results[11]).toMatch(/Loaded http:\/\/127\.0\.0\.1:\d+\/moves/);
       for (const text of results) expect(text).not.toMatch(/OTHER-APP-SECRET|OTHER-APP-LOG|Title: Admin/);
       // The framed app was not loaded, and the frame says why.
       expect(results[0]).toMatch(/Pages not loaded because the user has not allowed their local address and port:\n- http:\/\/127\.0\.0\.1:\d+\//);
