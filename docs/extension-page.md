@@ -114,6 +114,10 @@ Releases are published from version tags by CI; see [docs/RELEASING.md](https://
   - Shipped unbundled: `playwright-core`, used only for the browser tool. It never downloads browsers.
   - A test fails if the dependency list changes without review, and another fails if any source file outside `src/net/` imports a network module.
 
+## Feedback and contributing
+
+OWUI Agent is in preview. [Report a bug or suggest an idea](https://github.com/iliketocode2/OpenUI-Plugin/issues/new/choose), especially if you use macOS or Linux. To contribute code, see [CONTRIBUTING.md](https://github.com/iliketocode2/OpenUI-Plugin/blob/main/CONTRIBUTING.md). Report security problems privately; see [SECURITY.md](https://github.com/iliketocode2/OpenUI-Plugin/blob/main/SECURITY.md).
+
 ## License
 
 [MIT](https://github.com/iliketocode2/OpenUI-Plugin/blob/main/LICENSE). The licenses of the bundled and shipped packages are in [THIRD_PARTY_NOTICES.md](https://github.com/iliketocode2/OpenUI-Plugin/blob/main/THIRD_PARTY_NOTICES.md).

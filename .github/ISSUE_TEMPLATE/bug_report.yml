@@ -1,0 +1,50 @@
+name: Bug report
+description: Something doesn't work as described.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please don't paste API keys, private code or anything else you wouldn't post publicly.
+        For a security problem, see [SECURITY.md](https://github.com/iliketocode2/OpenUI-Plugin/blob/main/SECURITY.md) instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open a folder with ...
+        2. Ask the agent to ...
+        3. ...
+  - type: input
+    id: version
+    attributes:
+      label: Extension version
+      placeholder: "0.7.1"
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: OS and VS Code version
+      placeholder: "Windows 11, VS Code 1.107"
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Model
+      description: The model name, and whether it runs through Ollama or another backend.
+      placeholder: "qwen3-coder:30b via Ollama"
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: "**View → Output**, then pick **OWUI Agent** in the list. It holds no keys, prompts or file contents, but check it before posting."
+      render: text

@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Setup guide
+    url: https://github.com/iliketocode2/OpenUI-Plugin/blob/main/docs/SETUP.md
+    about: Connecting to Open WebUI, choosing a model, web search and the browser tool.
+  - name: Report a security problem
+    url: https://github.com/iliketocode2/OpenUI-Plugin/security/advisories/new
+    about: Please report it privately, not as a public issue.

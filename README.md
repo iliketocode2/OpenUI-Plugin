@@ -148,7 +148,7 @@ The browser tool uses a throwaway profile, blocks every request to a non-local h
 
 ## Documentation
 
-[Setup guide](docs/SETUP.md) · [Web search with SearXNG](docs/SETUP.md#5-optional-web-search-through-a-self-hosted-searxng) · [Browser tool](docs/SETUP.md#6-the-local-browser-tool) · [Where your data lives](docs/SETUP.md#7-where-your-data-lives) · [Changelog](CHANGELOG.md) · [Releasing](docs/RELEASING.md)
+[Setup guide](docs/SETUP.md) · [Web search with SearXNG](docs/SETUP.md#5-optional-web-search-through-a-self-hosted-searxng) · [Browser tool](docs/SETUP.md#6-the-local-browser-tool) · [Where your data lives](docs/SETUP.md#7-where-your-data-lives) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Releasing](docs/RELEASING.md)
 
 <details>
 <summary><b>Settings</b></summary>
@@ -206,6 +206,10 @@ Releases are published from version tags by CI; see [docs/RELEASING.md](docs/REL
 | [`scripts/`](scripts/) | Packaging, release notes, live checks, and this README's art and screenshots |
 
 </details>
+
+## Contributing
+
+OWUI Agent is in preview, and feedback helps a lot. [Report a bug or suggest an idea](https://github.com/iliketocode2/OpenUI-Plugin/issues/new/choose), especially if you use macOS or Linux. To contribute code, see [CONTRIBUTING.md](CONTRIBUTING.md). Small first tasks are labeled [`good first issue`](https://github.com/iliketocode2/OpenUI-Plugin/labels/good%20first%20issue). Report security problems privately; see [SECURITY.md](SECURITY.md). Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## License
 
