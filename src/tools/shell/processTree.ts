@@ -25,10 +25,17 @@ export interface TreeRoot {
   /** When it was seen to exit. Its children were all created before then, which no process that later reused its ID
    * (or any of that process's children) can claim. */
   exitedAt?: number;
+  /** The process that must have started it (Git Bash's real shell is started by the launcher we spawned). A process
+   * with this ID but another parent is not ours, whatever its creation time. */
+  parentPid?: number;
 }
 
-/** How far Windows' creation time for a process may be from the time Node recorded when starting it. */
+/** How much later than Node's clock Windows may record a process's creation: the process is created after Node noted
+ * the time, and on a busy machine the gap can be seconds. */
 const CLOCK_SLACK_MS = 2000;
+/** How much earlier: none in principle (same clock, noted just before spawning), so only a little, as a process created
+ * just before our shell (one that got the same ID) must not count as its child. */
+const EARLY_SLACK_MS = 500;
 
 /**
  * The processes in the trees of `roots`: each root still running, and every descendant, including orphans whose root
@@ -60,7 +67,8 @@ export function treeMembers(rows: ProcessRow[], roots: TreeRoot[], self = proces
     // Shells Node still holds open never get here: killTrees ends them with taskkill /T, whatever their creation time.
     const genuine =
       row !== undefined &&
-      row.created >= root.startedAt - CLOCK_SLACK_MS &&
+      row.created >= root.startedAt - EARLY_SLACK_MS &&
+      (root.parentPid === undefined || row.ppid === root.parentPid) &&
       row.created <= (root.aliveAt ?? root.startedAt) + CLOCK_SLACK_MS &&
       (root.exitedAt === undefined || row.created < root.exitedAt);
     if (genuine) {
@@ -69,7 +77,7 @@ export function treeMembers(rows: ProcessRow[], roots: TreeRoot[], self = proces
     } else {
       // The root has exited. Its orphans were created while it ran: after it started, before it exited, and before any
       // newer process that has its ID now. Without a known exit time, the newer process is the only bound.
-      visit(root.pid, root.startedAt - CLOCK_SLACK_MS, Math.min(root.exitedAt ?? Infinity, row?.created ?? Infinity));
+      visit(root.pid, root.startedAt - EARLY_SLACK_MS, Math.min(root.exitedAt ?? Infinity, row?.created ?? Infinity));
     }
   }
   return [...out];

@@ -82,6 +82,8 @@ export const browserTool: Tool<BrowserArgs> = {
         const b = ctx.browser();
         // Pages (top level or framed) from local origins not allowed yet are not loaded at all.
         b.allowedOrigins = approved;
+        // Only what this action loads counts below.
+        b.takeUnallowedLoads?.();
         const result = await act(b);
         // A redirect is followed without the browser's request check, and a page can move while an action waits for
         // its selector. Whatever the page is now, the agent only gets results from an allowed origin.
@@ -91,6 +93,16 @@ export const browserTool: Tool<BrowserArgs> = {
           ctx.update({ title: `Browser: the page moved to ${now} (not allowed)` });
           return fail(
             `The page moved to ${now}, which the user has not allowed the browser tool to use, so it was closed and the result of ${args.action} was discarded. If you need it, navigate to ${now} (the user will be asked), then repeat what you were doing.`,
+          );
+        }
+        // The same when a frame inside the page (or the page itself, through a redirect) loaded such an origin: its pixels
+        // and console output would be in this result.
+        const loaded = b.takeUnallowedLoads?.().find((o) => !approved.has(o));
+        if (loaded) {
+          await b.leave();
+          ctx.update({ title: `Browser: the page loaded ${loaded} (not allowed)` });
+          return fail(
+            `The page loaded ${loaded} (in a frame or through a redirect), which the user has not allowed the browser tool to use, so the page was closed and the result of ${args.action} was discarded. If you need it, navigate to ${loaded} first (the user will be asked), then open the page again.`,
           );
         }
         return result;

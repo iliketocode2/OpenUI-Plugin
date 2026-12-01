@@ -128,6 +128,10 @@ export class AgentSession {
   private readonly questions = new Map<string, (answers: string[][] | undefined) => void>();
   private readonly turnStarts = new Map<string, { wire: number; transcript: number }>();
   private runCheckpoint: string | undefined;
+  /** Where "Auto-accept with review" starts: the checkpoint of the message the user sent. A steering message starts a new
+   * request mid-run, and a Continue a new run, but the review still covers everything since that message, so a file
+   * reviewed once is not offered again. */
+  private reviewStart: string | undefined;
   /** Where the user's latest request starts in the transcript; a Continue belongs to the same request. */
   private requestStart = 0;
   private contextSections: string[] = [];
@@ -271,6 +275,7 @@ export class AgentSession {
     const user = this.transcript[index];
     this.requestStart = Math.max(0, index);
     this.runCheckpoint = user?.kind === 'user' ? user.checkpoint : undefined;
+    this.reviewStart = this.runCheckpoint;
   }
 
   canResume(): boolean {
@@ -284,6 +289,7 @@ export class AgentSession {
     if (!trimmed) return;
     this.controller = new AbortController();
     this.startRequest(trimmed, ctx);
+    this.reviewStart = this.runCheckpoint;
     await this.run(ctx);
   }
 
@@ -577,7 +583,9 @@ export class AgentSession {
       return;
     }
     if (result.stage === 'none' && !result.shortenedResults) {
-      notice.text = 'Compaction found nothing to shrink.';
+      notice.text = result.summaryError
+        ? `Compaction failed: ${result.summaryError}. The conversation was left unchanged.`
+        : 'Compaction found nothing to shrink.';
       this.events.changed();
       return;
     }
@@ -596,7 +604,9 @@ export class AgentSession {
       : '';
     if (result.summaryError) log.warn(`Compaction: summarizing failed (${result.summaryError}); shortened ${result.shortenedResults} tool result(s) instead.`);
     notice.text = result.summaryError
-      ? `Summarizing the conversation failed (${result.summaryError}), so ${result.shortenedResults === 1 ? 'a recent tool result was' : `${result.shortenedResults} recent tool results were`} shortened instead to fit the context window (about ${result.before} → ${result.after} tokens); the model was told it can run the tool again on a smaller part.`
+      ? result.shortenedResults
+        ? `Summarizing the conversation failed (${result.summaryError}), so ${result.shortenedResults === 1 ? 'a recent tool result was' : `${result.shortenedResults} recent tool results were`} shortened instead to fit the context window (about ${result.before} → ${result.after} tokens); the model was told it can run the tool again on a smaller part.`
+        : `Summarizing the conversation failed (${result.summaryError}), so only old tool output was shortened to fit the context window (about ${result.before} → ${result.after} tokens).`
       : result.stage === 'summarized'
         ? `Compacted the conversation: summarized ${result.summarizedMessages} earlier messages (about ${result.before} → ${result.after} tokens). They stay visible here, but the model now sees a summary.${shortened}`
         : result.stage === 'elided'
@@ -618,7 +628,7 @@ export class AgentSession {
     this.running = true;
     // A review at the end covers the whole run, also what the agent changed before a steering message started a new
     // request (and a new checkpoint): reverting a file then gives back its state from before the run.
-    const reviewFrom = this.runCheckpoint;
+    const reviewFrom = this.reviewStart ?? this.runCheckpoint;
     try {
       for (let iteration = 0; ; iteration++) {
         if (signal.aborted) break;

@@ -294,7 +294,8 @@ export class ProcessManager {
         const winpid = Number.parseInt(readFileSync(e.winpidFile, 'utf8').trim(), 10);
         // The file's time proves the shell was running then, however long Git Bash took to start.
         // The bash behind the launcher exits before the launcher does, so the launcher's exit bounds its children too.
-        if (winpid > 0) out.push({ pid: winpid, startedAt: e.startedAt, aliveAt: statSync(e.winpidFile).mtimeMs, ...exited });
+        // And it was started by the launcher we spawned: a recorded ID that names another process is not trusted.
+        if (winpid > 0) out.push({ pid: winpid, startedAt: e.startedAt, aliveAt: statSync(e.winpidFile).mtimeMs, ...exited, ...(e.child.pid !== undefined ? { parentPid: e.child.pid } : {}) });
       } catch {
         // Not written (the shell failed to start, or the command replaced it before the first line ran).
       }

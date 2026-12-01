@@ -53,6 +53,8 @@ export interface KillTarget {
   aliveAt?: number;
   /** When it was seen to exit; see TreeRoot.exitedAt. */
   exitedAt?: number;
+  /** See TreeRoot.parentPid. */
+  parentPid?: number;
   /** The shell itself, while the process manager still holds it. */
   child?: ChildProcess;
 }

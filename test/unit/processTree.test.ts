@@ -39,6 +39,21 @@ describe('treeMembers', () => {
     expect(treeMembers([...reused, row(13, 10, T + 200)], [{ pid: 10, startedAt: T, exitedAt: T + 300 }], 999)).toEqual([13]);
   });
 
+  it('trusts a recorded Git Bash ID only for a process our launcher started', () => {
+    // Found in the final review: the agent could overwrite the ID file with a program the user started in the meantime.
+    const rows = [row(50, 7777, T + 3_600_000), row(51, 50, T + 3_600_100)];
+    const forged = { pid: 50, startedAt: T, aliveAt: T + 3_600_500, exitedAt: T + 3_700_000, parentPid: 10 };
+    expect(treeMembers(rows, [forged], 999)).toEqual([]);
+    // The real shell, started by the launcher (10), still counts.
+    expect(sorted(treeMembers([row(50, 10, T + 300), row(51, 50, T + 400)], [{ ...forged, aliveAt: T + 350 }], 999))).toEqual([50, 51]);
+  });
+
+  it('does not take an orphan created just before the shell started', () => {
+    // Found in the final review: a 2-second margin before the start let a reused ID's earlier child count as ours.
+    expect(treeMembers([row(11, 10, T - 1500)], [{ pid: 10, startedAt: T, exitedAt: T + 500 }], 999)).toEqual([]);
+    expect(treeMembers([row(11, 10, T + 10)], [{ pid: 10, startedAt: T, exitedAt: T + 500 }], 999)).toEqual([11]);
+  });
+
   it('accepts a root that started late when it is known to have been running later (Git Bash writing its ID)', () => {
     // usr\bin\bash.exe started 5 s after the launcher on a slow machine, then wrote its ID at T + 5100.
     const rows = [row(30, 99, T + 5000), row(31, 30, T + 5050), row(32, 31, T + 5060)];

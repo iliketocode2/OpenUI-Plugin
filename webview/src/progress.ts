@@ -63,7 +63,9 @@ function rate(item: Reply, until: number): string | undefined {
 }
 
 function phase(item: Reply): string {
-  if (item.toolName) return `Writing a ${item.toolName} call`;
+  // The name is the model's, still streaming: only a plain tool name is shown, never arbitrary text.
+  if (item.toolName && /^[\w.-]{1,40}$/.test(item.toolName)) return `Writing a ${item.toolName} call`;
+  if (item.toolName) return 'Writing a tool call';
   if (item.text) return 'Writing';
   if (item.reasoning) return 'Thinking';
   return 'Starting to answer';

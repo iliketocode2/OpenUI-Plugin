@@ -635,4 +635,26 @@ describe('chat view polish', () => {
     expect(await page.locator('button[data-code-action]').count()).toBe(2);
     expect(await page.locator('button[data-code-action="copy"]').getAttribute('aria-label')).toBe('Copy py code');
   });
+
+  it('puts the buttons on the complete block, not the cut-off one, when a fence is indented in a list', async () => {
+    // Found in the final review: an indented fence was not counted, so the cut-off index pointed at the wrong block.
+    const text = '1. Step one:\n\n    ```bash\n    npm test\n    ```\n\nThen:\n\n```js\nconst b =';
+    await send({ type: 'state', state: viewState([{ id: 'a1', kind: 'assistant', ts: 1, streaming: false, stopped: true, reasoning: '', text }]) });
+    await page.waitForSelector('button[data-code-action]');
+    expect(await page.locator('button[data-code-action]').count()).toBe(2);
+    expect(await page.locator('button[data-code-action="copy"]').getAttribute('aria-label')).toBe('Copy bash code');
+  });
+
+  it('opens a card collapsed by the user when its approval arrives while the view is hidden', async () => {
+    // Found in the final review: the saved "collapsed" won over the approval, hiding the diff next to Apply.
+    const running: TranscriptItem = { ...(approval('t7') as ToolCardItem), status: 'running', approval: undefined, input: 'echo hi' };
+    await send({ type: 'state', state: viewState([running], true) });
+    const head = page.getByRole('button', { name: /Delete the build folder/ });
+    await expect.poll(() => head.getAttribute('aria-expanded')).toBe('true');
+    await head.click();
+    expect(await head.getAttribute('aria-expanded')).toBe('false');
+    await hideAndShow(viewState([approval('t7')], true));
+    await expect.poll(() => page.getByRole('button', { name: /Delete the build folder/ }).getAttribute('aria-expanded')).toBe('true');
+    expect(await page.textContent('.tool-body')).toContain('rm -rf build');
+  });
 });

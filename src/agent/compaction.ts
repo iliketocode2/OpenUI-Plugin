@@ -77,7 +77,7 @@ export function elideOldToolResults(wire: WireMessage[], keepLast: number): { wi
 export function fitToolResults(wire: WireMessage[], estimate: (messages: WireMessage[]) => number, target: number): { wire: WireMessage[]; changed: number } {
   const lengths = wire.map((m) => (m.role === 'tool' ? textOf(m.content).length : 0));
   const shortens = (len: number, cap: number) => len > cap + FIT_NOTE_ROOM;
-  const longest = Math.max(0, ...lengths);
+  const longest = lengths.reduce((a, b) => Math.max(a, b), 0);
   if (!shortens(longest, FIT_MIN_CHARS) || estimate(wire) <= target) return { wire, changed: 0 };
   const capped = (cap: number) => wire.map((m, i) => (shortens(lengths[i]!, cap) ? { ...m, content: shortenResult(textOf(m.content), cap) } : m));
   // The smallest cap gives the smallest conversation (see FIT_NOTE_ROOM): if that does not fit, nothing does.
@@ -226,11 +226,17 @@ export async function compact(wire: WireMessage[], deps: CompactionDeps, opts: C
       summary = (await deps.summarize(renderTranscript(chunk, messageCharsFor(opts.maxChunkChars)), summary)).trim();
     }
   } catch (e) {
-    // Without a summary, shortening tool results may still make the request fit; otherwise report the failure.
-    const fitted = opts.isCancel?.(e) ? undefined : fit(elided.wire);
+    // Without a summary, the request may still fit: with old tool output shortened (the first stage), or with the newest
+    // results shortened too. Only when neither does is the failure reported (and the conversation left unchanged).
+    if (opts.isCancel?.(e)) throw e;
+    const summaryError = (e as Error).message;
+    if (deps.estimate(elided.wire) <= opts.budget) {
+      return { wire: elided.wire, stage: elidedStage, before, after: deps.estimate(elided.wire), summarizedMessages: 0, shortenedResults: 0, summaryError };
+    }
+    const fitted = fit(elided.wire);
     if (!fitted) throw e;
     const after = deps.estimate(fitted.wire);
-    return { wire: fitted.wire, stage: elidedStage, before, after, summarizedMessages: 0, shortenedResults: fitted.changed, summaryError: (e as Error).message };
+    return { wire: fitted.wire, stage: elidedStage, before, after, summarizedMessages: 0, shortenedResults: fitted.changed, summaryError };
   }
   const head: WireMessage[] = [{ role: 'user', content: `${SUMMARY_PREFIX}\n\n${summary ?? ''}` }];
   if (tail[0]?.role !== 'assistant') head.push({ role: 'assistant', content: 'Understood. Continuing from the summary.' });

@@ -219,6 +219,20 @@ describe('compact', () => {
     expect(r.after).toBeLessThanOrEqual(opts.budget);
   });
 
+  it('falls back to the shortened old output when summarizing fails and that alone fits', async () => {
+    // Found in the final review: the failure was reported although eliding old tool output made the request fit.
+    // Large old tool results (shortened by elision) and long answers (which elision leaves), so that after elision the
+    // conversation is over the summarizing target but within the budget.
+    const wire = [...Array.from({ length: 4 }, (_, i) => nativeTurn(i, 12_000, 3000)).flat(), ...nativeTurn(9, 200)];
+    expect(estimate(wire)).toBeGreaterThan(opts.budget);
+    let asked = 0;
+    const r = await compact(wire, { estimate, summarize: async () => (asked++, Promise.reject(new Error('model down'))) }, opts);
+    expect(asked).toBe(1);
+    expect(r).toMatchObject({ stage: 'elided', shortenedResults: 0, summaryError: 'model down' });
+    expect(r.after).toBeLessThanOrEqual(opts.budget);
+    assertValid(r.wire);
+  });
+
   it('still shortens tool results when summarizing fails, unless it was canceled', async () => {
     const wire: WireMessage[] = [
       ...nativeTurn(0, 200),

@@ -271,7 +271,9 @@ describe('OWUI Agent chat (integration)', () => {
       const queued = api.controller.viewState().queued ?? [];
       assert.deepEqual(queued.map((q) => q.text), ['/src/a.ts is the file', 'take me back']);
       api.controller.unqueue(queued[1]!.id, true);
-      assert.deepEqual(given, ['take me back']);
+      // A command sent while the agent works is not queued; it goes back to the message box (the page may have sent it
+      // believing the agent idle).
+      assert.deepEqual(given, ['/compact', 'take me back']);
       await done;
       assert.equal(last('assistant').text, 'steered');
       assert.equal(mock.pending(), 0, 'phase 1 left replies');
@@ -284,7 +286,7 @@ describe('OWUI Agent chat (integration)', () => {
       await api.controller.send('sent while compacting');
       await compacting;
       assert.equal(mock.pending(), 0, 'phase 2 left replies');
-      assert.deepEqual(given, ['take me back', 'sent while compacting']);
+      assert.deepEqual(given, ['/compact', 'take me back', 'sent while compacting']);
 
       // New session while a message is queued: it comes back too.
       mock.enqueue({ kind: 'sse', chunks: sseChunks({ content: 'slow' }), headersDelayMs: 2000 });
@@ -295,7 +297,7 @@ describe('OWUI Agent chat (integration)', () => {
       await api.controller.send('do not lose me');
       api.controller.newSession();
       await slow;
-      assert.deepEqual(given, ['take me back', 'sent while compacting', 'do not lose me']);
+      assert.deepEqual(given, ['/compact', 'take me back', 'sent while compacting', 'do not lose me']);
     } finally {
       holder.listener = original;
     }

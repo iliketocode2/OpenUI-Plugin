@@ -301,7 +301,8 @@ export class AgentController implements vscode.Disposable {
     // messages: they only act on an idle session. When nothing can take it (a /compact is running, not a run), the
     // text goes back to the message box rather than being lost.
     if (this.session.busy) {
-      if (!isCommand(text) && !this.session.enqueue(text)) this.listener?.insertText(text);
+      // A command, too, goes back: the page may have sent it believing the agent was idle, and has cleared the box.
+      if (isCommand(text) || !this.session.enqueue(text)) this.listener?.insertText(text);
       return;
     }
     if (text.trim() === '/compact') {
@@ -750,7 +751,9 @@ export class AgentController implements vscode.Disposable {
         tools: this.deps.tools,
         shells: this.deps.shells,
         paths: this.deps.paths(scratchpad),
-        processes: new ProcessManager(scratchpad),
+        // Its bookkeeping files go to a private temporary folder, not the scratchpad: the agent writes the scratchpad without
+        // asking, and a forged process ID there could make the session-end sweep stop a program the agent did not start.
+        processes: new ProcessManager(),
         scratchpad,
         ripgrep: this.deps.ripgrep,
         checkpoints: new CheckpointManager(this.backupDir(id)),

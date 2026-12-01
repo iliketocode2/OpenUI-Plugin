@@ -628,6 +628,14 @@ describe('steering: what the review found', () => {
     expect(review?.kind === 'review' && review.files.map((f) => f.display).sort()).toEqual(['a.txt', 'b.txt']);
     await t.session.reviewDecision(review!.id, undefined, 'revert');
     expect(await readFile(path.join(t.workspace, 'a.txt'), 'utf8')).toBe('a0');
+
+    // Found in the final review: a Continue after a steered run reviewed from the steering message's checkpoint and
+    // offered files the first review already covered.
+    t.session.transcript.push({ id: 'pause', kind: 'error', text: 'Paused', ts: Date.now() });
+    (t.session.wireMessages() as unknown as { role: string; content: string }[]).push({ role: 'user', content: 'Continue.' });
+    mock.enqueue(say('Nothing more to do.'));
+    await t.session.resume(t.ctx);
+    expect(t.session.transcript.filter((i) => i.kind === 'review')).toHaveLength(1);
   });
 
   it('rewinds a steering message like any other, and Continue afterwards works on the request before it', async () => {

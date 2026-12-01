@@ -1,6 +1,6 @@
 import { mkdir, rm } from 'node:fs/promises';
 import * as path from 'node:path';
-import type { BrowserContext, Page } from 'playwright-core';
+import type { BrowserContext, Page, Request } from 'playwright-core';
 import { BlackholeProxy } from '../net/blackhole';
 import { isAllowedBrowserUrl, navigationError, type BrowserPolicy } from './policy';
 
@@ -109,6 +109,11 @@ export class BrowserSession {
    * frame) from any other local origin is not loaded, so an allowed page cannot show the agent another local app by
    * embedding it or moving to it. Other requests (an app calling its API on another port) are unaffected. */
   allowedOrigins: ReadonlySet<string> | undefined;
+  /** Requests answered with NOT_ALLOWED_PAGE instead of being loaded. Per request, not per address: the same address
+   * refused once can still be loaded later through a redirect, which the route never sees. */
+  private readonly refused = new WeakSet<Request>();
+  /** Page and frame requests to origins not allowed, in any tab or frame (see takeUnallowedLoads). */
+  private readonly unallowedDocuments: Request[] = [];
 
   constructor(private readonly opts: BrowserOptions) {}
 
@@ -124,6 +129,17 @@ export class BrowserSession {
    * navigation), or undefined without an open page. */
   currentUrl(): string | undefined {
     return this.isOpen() ? this.page!.url() : undefined;
+  }
+
+  /**
+   * The origins not allowed that a page or frame loaded since the last call, and forgets them. Playwright routes only the
+   * first address of a redirect, so a page or frame redirected to such an origin (a single sign-on frame, an open
+   * redirect) is loaded without the request check; its request still shows up here. Addresses answered with our own
+   * notice instead are left out.
+   */
+  takeUnallowedLoads(): string[] {
+    const loaded = this.unallowedDocuments.splice(0).filter((r) => !this.refused.has(r));
+    return [...new Set(loaded.map((r) => httpOrigin(r.url())).filter((o): o is string => o !== undefined))];
   }
 
   async navigate(url: string, timeoutMs = 30_000): Promise<{ status: number | undefined; url: string; title: string }> {
@@ -181,6 +197,7 @@ export class BrowserSession {
     if (this.isOpen()) await this.reset(this.page!);
     // Its console output and failed requests belong to the page the agent may not see.
     this.clearLogs();
+    this.unallowedDocuments.length = 0;
   }
 
   /** Leaves the page on about:blank after a failed or refused navigation. Chrome commits its error page only after it
@@ -344,12 +361,19 @@ export class BrowserSession {
         const origin = httpOrigin(url);
         if (origin && !this.allowedOrigins.has(origin)) {
           pushCapped(this.logs.notAllowed, url);
+          this.refused.add(route.request());
           // A short page of our own instead of Chrome's error page: the address stays the blocked one, so the tool sees
           // that the page moved and closes it, and a frame shows why it is empty. Nothing is requested from that origin.
           return route.fulfill({ status: 403, contentType: 'text/html', body: NOT_ALLOWED_PAGE });
         }
       }
       return route.continue();
+    });
+    // Every page and frame request, redirects included, in every tab and frame process.
+    this.context.on('request', (r) => {
+      if (!this.allowedOrigins || r.resourceType() !== 'document') return;
+      const origin = httpOrigin(r.url());
+      if (origin && !this.allowedOrigins.has(origin) && this.unallowedDocuments.length < MAX_LOG) this.unallowedDocuments.push(r);
     });
     await this.context.routeWebSocket(/.*/, (ws) => {
       if (allowed(ws.url())) ws.connectToServer();

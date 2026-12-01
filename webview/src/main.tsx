@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } fro
 import { isCommand } from '../../src/shared/commands';
 import { SOVEREIGNTY_NOTICE } from '../../src/shared/notice';
 import type { AgentMode, HistoryEntry, QueuedMessage, ToWebview, TranscriptItem, ViewState } from '../../src/shared/protocol';
-import { post } from './api';
+import { post, returnFocusToComposer } from './api';
 import { codeOf, renderMarkdown } from './markdown';
 import { clock, extensionNow, replyProgress, setExtensionClock } from './progress';
 import { loadState, notePageState, saveState } from './viewMemory';
@@ -703,7 +703,14 @@ function Composer({
         </select>
         <span class="hint">{busy ? (command ? 'Commands work once the agent stops' : 'Ctrl+Enter to queue, Esc to stop') : 'Ctrl+Enter to send'}</span>
         {busy && (
-          <button class="btn btn-danger" onClick={() => post({ type: 'stop' })}>
+          <button
+            class="btn btn-danger"
+            onClick={() => {
+              post({ type: 'stop' });
+              // The button goes away when the agent stops; keep the keyboard in the message box, not on the page body.
+              returnFocusToComposer();
+            }}
+          >
             Stop
           </button>
         )}

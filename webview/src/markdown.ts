@@ -98,7 +98,9 @@ export function codeOf(button: Element): string | undefined {
 /** Closes a fence the text ends inside of (an answer still streaming, or cut off), so the rest is not shown as code.
  * `cutOff` is the number of that block among the fenced ones, or 0. */
 function closeOpenFence(text: string): { text: string; cutOff: number } {
-  const fences = text.match(/^\s{0,3}(```|~~~)/gm);
+  // Any indentation: a fence inside a list item is indented 4 or more spaces, and is still rendered as a fenced block,
+  // so counting only the ones at the margin would point the cut-off at the wrong block.
+  const fences = text.match(/^[ \t]*(```|~~~)/gm);
   if (!fences || fences.length % 2 === 0) return { text, cutOff: 0 };
   return { text: `${text}\n${fences[fences.length - 1]!.trim()}`, cutOff: Math.ceil(fences.length / 2) };
 }
