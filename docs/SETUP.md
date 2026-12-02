@@ -2,6 +2,8 @@
 
 OWUI Agent is a coding agent for VS Code that talks **only** to your own [Open WebUI](https://docs.openwebui.com) server. This guide covers installing the extension, connecting it to Open WebUI, choosing a model, and optionally enabling web search through a self-hosted SearXNG.
 
+The extension doesn't run models itself. Open WebUI forwards each request to Ollama, which runs the model on the machine where you pulled it; see [Where your model runs](../README.md#where-your-model-runs).
+
 ## 1. Install the extension
 
 1. In VS Code, open the **Extensions** view, search for `iliketocode2.owui-agent` and click **Install**. Or, from a terminal: `code --install-extension iliketocode2.owui-agent`. VSCodium and other editors that use Open VSX find it there under the same name.

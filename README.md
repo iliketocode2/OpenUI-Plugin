@@ -70,6 +70,17 @@ code --install-extension owui-agent-*.vsix
 
 </details>
 
+## Where your model runs
+
+OWUI Agent doesn't run models and needs no cloud account. It sends each request, with your Open WebUI API key, to your Open WebUI server, which checks the key and forwards the request to Ollama. Ollama loads the model into RAM or GPU memory and computes the answer, so that machine's hardware sets the speed. `ollama pull` downloads the model's files once, to the disk of the machine that runs Ollama. If that's a separate server, pull models there. If you add a hosted provider in Open WebUI, your prompts and code go to that provider instead.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/where-models-run-dark.svg">
+    <img src="assets/where-models-run-light.svg" width="900" alt="Where your model runs. On your computer, VS Code and OWUI Agent send each request with your Open WebUI API key to Open WebUI on your server, which is often the same computer. Open WebUI is the gateway: it checks the key, forwards the request and runs no model itself. Ollama loads the model into RAM or GPU memory and computes every answer, reading the model files on that machine's disk. A dashed arrow shows ollama pull downloading those files once from the model library (ollama.com or Hugging Face). Another dashed arrow leads from Open WebUI to an optional hosted provider, used only if you add one, in which case your prompts and code leave your machines.">
+  </picture>
+</p>
+
 ## Features
 
 - **A full agent loop**: reads, searches (ripgrep) and edits files, runs commands in Git Bash, PowerShell, cmd, bash or zsh, manages dev servers, views images, keeps a task list and asks you questions.
@@ -184,7 +195,7 @@ npm run check           # type-check, lint, all of the above, VS Code integratio
 npm run package         # owui-agent-<version>.vsix
 npm run notices         # regenerate THIRD_PARTY_NOTICES.md after changing dependencies
 node scripts/readme-shots.mjs   # regenerate the README screenshots from the real chat view
-node scripts/readme-diagram.mjs # render assets/how-it-works.puml (PlantUML) to the light and dark SVGs
+node scripts/readme-diagram.mjs # render the PlantUML diagrams in assets/ (*.puml) to light and dark SVGs
 ```
 
 Releases are published from version tags by CI; see [docs/RELEASING.md](docs/RELEASING.md).

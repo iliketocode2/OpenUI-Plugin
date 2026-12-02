@@ -1,0 +1,91 @@
+@startuml where-models-run
+' Where the model lives and runs, for the README's "Where your model runs" section.
+' Rendered twice by scripts/readme-diagram.mjs, to assets/where-models-run-light.svg and where-models-run-dark.svg.
+' Same palette and rules as how-it-works.puml (see the notes there): no plain colons in labels, no keywords as names.
+
+!if %not(%variable_exists("$DARK"))
+!$DARK = 0
+!endif
+
+!$BRAND = "#2f8cff"
+
+!if $DARK == 1
+!$PAGE = "#0f1626"
+!$ZONE_FILL = "#16203a"
+!$ZONE_LINE = "#2b3a5c"
+!$BOX_FILL = "#1f2a44"
+!$BOX_LINE = "#34466e"
+!$TITLE = "#f2f5fa"
+!$TEXT = "#c3cee0"
+!$MUTED = "#8494b2"
+!$SERVER = "#12305c"
+!else
+!$PAGE = "#ffffff"
+!$ZONE_FILL = "#f4f7fc"
+!$ZONE_LINE = "#d5deec"
+!$BOX_FILL = "#ffffff"
+!$BOX_LINE = "#c9d5e8"
+!$TITLE = "#1f2a44"
+!$TEXT = "#3d4a63"
+!$MUTED = "#6b7891"
+!$SERVER = "#e8f2ff"
+!endif
+
+skinparam backgroundColor $PAGE
+skinparam defaultFontName Arial
+skinparam defaultFontSize 13
+skinparam shadowing false
+skinparam roundCorner 16
+skinparam nodesep 36
+skinparam ranksep 56
+skinparam padding 4
+skinparam ArrowColor $BRAND
+skinparam ArrowThickness 1.8
+skinparam ArrowFontColor $MUTED
+skinparam ArrowFontSize 12
+skinparam rectangle {
+  BackgroundColor $BOX_FILL
+  BorderColor $BOX_LINE
+  BorderThickness 1.2
+  FontColor $TEXT
+}
+skinparam rectangle<<zone>> {
+  BackgroundColor $ZONE_FILL
+  BorderColor $ZONE_LINE
+  BorderStyle dashed
+  FontColor $MUTED
+  FontSize 12
+  FontStyle bold
+}
+skinparam rectangle<<server>> {
+  BackgroundColor $SERVER
+  BorderColor $BRAND
+}
+skinparam rectangle<<outside>> {
+  BorderStyle dashed
+  BorderColor $MUTED
+}
+hide stereotype
+
+rectangle "YOUR COMPUTER" as laptopZone <<zone>> {
+  rectangle "<size:15><b><color:$TITLE>VS Code + OWUI Agent</color></b></size>\nyour editor\nsends each request with\nyour Open WebUI API key" as editorBox
+}
+
+rectangle "YOUR SERVER  (often the same computer)" as hostZone <<zone>> {
+  rectangle "<size:15><b><color:$TITLE>Open WebUI</color></b></size>\nthe gateway\nchecks the API key\nand forwards the request\nruns no model itself" as gatewayBox <<server>>
+  rectangle "<size:15><b><color:$TITLE>Ollama</color></b></size>\nloads the model into\nRAM or GPU memory\nand computes every answer" as runnerBox <<server>>
+  rectangle "<size:15><b><color:$TITLE>Model files</color></b></size>\non this machine's disk\nseveral GB per model" as filesBox
+}
+
+rectangle "<size:15><b><color:$TITLE>Model library</color></b></size>\nollama.com or Hugging Face" as libraryBox <<outside>>
+rectangle "<size:15><b><color:$TITLE>Hosted provider</color></b></size>  <size:11><color:$MUTED>optional</color></size>\nonly if you add one in Open WebUI\nyour prompts and code then\nleave your machines" as providerBox <<outside>>
+
+editorBox -right-> gatewayBox : request + API key
+gatewayBox -right-> runnerBox : forwards
+runnerBox -right-> filesBox : reads
+libraryBox -up[dashed]-> filesBox : ollama pull, once
+gatewayBox -down[dashed]-> providerBox
+
+caption <color:$MUTED>Solid arrows run on every request. Dashed ones happen once (the download) or only if you set them up.</color>
+
+@enduml
