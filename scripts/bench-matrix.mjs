@@ -82,7 +82,7 @@ for (let run = 1; run <= runs; run++) {
       const timedOut = r.error?.code === 'ETIMEDOUT' || r.signal === 'SIGTERM';
       const metrics = line
         ? JSON.parse(line.slice('metrics-json: '.length))
-        : { task, pass: false, seconds: Math.round((Date.now() - started) / 1000), modelTurns: null, outputTokens: null, toolCalls: null, todoWrite: null, todoAccepted: null, todoUpdates: null, failedTools: null, maxCallsPerTurn: null };
+        : { task, pass: false, seconds: Math.round((Date.now() - started) / 1000), modelTurns: null, outputTokens: null, toolCalls: null, todoWrite: null, todoAccepted: null, todoUpdates: null, todoHints: null, todoHintsFollowed: null, failedTools: null, maxCallsPerTurn: null };
       const record = { kind: 'run', model, run, ...metrics, task, warmSeconds: warm ? Number(warm[1]) : null, exit: r.status, timedOut, finished: new Date().toISOString() };
       appendFileSync(outFile, `${JSON.stringify(record)}\n`);
       process.stdout.write(`[${record.finished}] ${model} ${task} run ${run}: ${record.pass ? 'PASS' : timedOut ? 'TIMEOUT' : 'FAIL'} ${record.seconds}s\n`);

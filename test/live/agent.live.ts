@@ -170,6 +170,10 @@ async function main(): Promise<void> {
       }
     };
     const todoUpdates = todoCalls.filter((c) => isUpdate(c.args)).length;
+    // Whether the resend hint works: how often it was shown, and how often the next todo_write followed it with `update`.
+    const hinted = (c: { result: string }) => c.result.includes('Next time send just the changes');
+    const todoHints = todoCalls.filter(hinted).length;
+    const todoHintsFollowed = todoCalls.filter((c, i) => hinted(c) && todoCalls[i + 1] !== undefined && isUpdate(todoCalls[i + 1]!.args)).length;
     // The first call that did the work, by whichever tool the model chose for it.
     const firstWork = calls.find((c) => c.name === 'write_file' || c.name === 'edit_file' || c.name === 'run_command');
     const filesMade = async () => {
@@ -213,7 +217,7 @@ async function main(): Promise<void> {
     if (TASK === 'todo') {
       const forms = calls
         .filter((c) => c.name === 'todo_write')
-        .map((c) => `${isUpdate(c.args) ? 'update' : 'full list'}${c.result.startsWith('Task list (') ? '' : ' (refused)'}`);
+        .map((c) => `${isUpdate(c.args) ? 'update' : 'full list'}${c.result.startsWith('Task list (') ? '' : ' (refused)'}${hinted(c) ? ' (hint shown)' : ''}`);
       process.stdout.write(`todo_write calls: ${forms.join(', ') || 'none'}; final statuses: ${h.session.todos.map((t) => t.status).join(', ') || 'none'}\n`);
     }
     process.stdout.write(`final: ${JSON.stringify(final && 'text' in final ? final.text.trim().slice(0, 300) : '')}\n`);
@@ -234,6 +238,8 @@ async function main(): Promise<void> {
         todoWrite: cards.filter((c) => c.tool === 'todo_write').length,
         todoAccepted: todoCalls.length,
         todoUpdates,
+        todoHints,
+        todoHintsFollowed,
         failedTools: cards.filter((c) => c.status === 'error').length,
         maxCallsPerTurn: Math.max(0, ...batches),
       })}\n`,
