@@ -147,38 +147,6 @@ The browser tool uses a throwaway profile, blocks every request to a non-local h
 
 </details>
 
-## Benchmarks
-
-Two local models, six agent tasks, five runs each, on one Windows 11 machine with OWUI Agent 0.7.1, Open WebUI 0.12.0 and Ollama 0.40.19 (context 16384, Thinking off). A run passes only when the benchmark checks the result itself: it reruns the project's tests, reads the files or checks the tool calls, rather than trusting the model's report. Times are the median of the passing runs, after the model was loaded.
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/bench-pass-dark.svg">
-    <img src="assets/bench-pass-light.svg" width="900" alt="Tasks completed correctly, out of 5 runs. qwen3.5:9b: 5 of 5 on hello world, static page, bug fix and rename; 4 of 5 on CLI plus tests; 0 of 5 on keeping a task list. qwen3.6:27b: 5 of 5 on every task.">
-  </picture>
-</p>
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/bench-time-dark.svg">
-    <img src="assets/bench-time-light.svg" width="900" alt="Median time to a correct result. qwen3.5:9b is faster on short tasks: 21 seconds versus 82 for hello world, 1.7 versus 3.8 minutes for the bug fix. qwen3.6:27b is faster on the longest task, CLI plus tests: 7.5 minutes versus 16.7. It kept a task list in 2.2 minutes; qwen3.5:9b has no passing run there.">
-  </picture>
-</p>
-
-| Task | qwen3.5:9b passed | qwen3.6:27b passed | qwen3.5:9b median time | qwen3.6:27b median time |
-|---|---:|---:|---:|---:|
-| Hello world (1 file, run it) | 5/5 | 5/5 | 21 s | 82 s |
-| Static page + checker (4 files) | 5/5 | 5/5 | 2.4 min | 3.8 min |
-| CLI + tests (4 files, npm test) | 4/5 | 5/5 | 16.7 min | 7.5 min |
-| Task list kept to the end | 0/5 | 5/5 | – | 2.2 min |
-| Fix bugs until tests pass | 5/5 | 5/5 | 1.7 min | 3.8 min |
-| Rename across 4 files | 5/5 | 5/5 | 2.4 min | 5.6 min |
-| **All tasks** | **24/30** | **30/30** |  |  |
-
-- **The smaller model is quicker on short tasks; the larger one on long ones.** qwen3.6:27b finished "CLI + tests" in fewer than half the steps and in less than half the time. qwen3.5:9b's failed run there hit the benchmark's 30-minute limit.
-- **qwen3.5:9b never started a task list**, even though the prompt asks for one, so it failed "Task list kept to the end" in every run although it made the files. qwen3.6:27b kept the list in every run. It sent status changes with `todo_write`'s shorter `update` form in 8 of 20 calls across 10 runs, and resent the whole list the rest of the time. Both are correct; `update` only saves output tokens: about 30 per run on this short list, less than the difference between runs. The row was rerun after fixing a check that had counted resending as a failure ([#48](https://github.com/iliketocode2/OpenUI-Plugin/issues/48)); all 10 runs per model are in `bench/results/2026-12-todo-fix.jsonl`.
-- **Run it yourself**: `OWUI_API_KEY=… OWUI_MODELS=qwen3.5:9b,qwen3.6:27b OWUI_RUNS=5 node scripts/bench-matrix.mjs bench/results/<name>.jsonl`, then `node scripts/bench-charts.mjs bench/results/<name>.jsonl` to draw the charts. Rerunning with the same file skips the runs it already has.
-
 ## Good to know
 
 - **The model matters most.** Recent Qwen, Llama 3.1+ or Mistral models with tool calling work well; models under about 7B parameters often lose track of multi-step tasks.
