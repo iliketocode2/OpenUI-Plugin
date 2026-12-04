@@ -6,7 +6,6 @@ import { readFileTool } from '../../src/tools/fs/read';
 import { globTool, grepTool } from '../../src/tools/fs/search';
 import { editFileTool, writeFileTool } from '../../src/tools/fs/write';
 import { todoWriteTool, viewImageTool, askUserTool } from '../../src/tools/interactive';
-import type { TodoItem } from '../../src/shared/protocol';
 import { realPath } from '../../src/workspace/paths';
 import { createToolEnv, testRipgrep, type TestEnv } from '../helpers/toolContext';
 
@@ -423,36 +422,6 @@ describe('interactive tools', () => {
     expect(env.todos.at(-1)!.map((t) => t.status)).toEqual(['completed', 'in_progress', 'pending']);
     expect(before.map((t) => t.status)).toEqual(['in_progress', 'pending', 'pending']);
     expect(env.updates.at(-1)?.title).toBe('Task list — 1/3 done');
-  });
-
-  it('todo_write shows the update a status-only resend could have been, and only then', async () => {
-    const e = await createToolEnv();
-    try {
-      const list = (s1: TodoItem['status'], s2: TodoItem['status'], s3: TodoItem['status']) => ({
-        todos: [{ content: 'Scaffold', status: s1 }, { content: 'Build', status: s2 }, { content: 'Test', status: s3 }],
-      });
-      // The first list: nothing to compare with.
-      expect((await e.run(todoWriteTool, list('in_progress', 'pending', 'pending'))).content).not.toMatch(/Next time/);
-      // Same items, statuses changed: the hint lists exactly the changed items.
-      const resent = await e.run(todoWriteTool, list('completed', 'in_progress', 'pending'));
-      expect(resent.isError).toBeFalsy();
-      expect(resent.content).toBe(
-        'Task list (1/3 done):\n1. [x] Scaffold\n2. [~] Build\n3. [ ] Test\n' +
-          'Only statuses changed. Next time send just the changes: {"update": [{"item":1,"status":"completed"},{"item":2,"status":"in_progress"}]}',
-      );
-      expect(e.todos.at(-1)!.map((t) => t.status)).toEqual(['completed', 'in_progress', 'pending']);
-      // An identical resend changes nothing, so there is no update to suggest.
-      expect((await e.run(todoWriteTool, list('completed', 'in_progress', 'pending'))).content).not.toMatch(/Next time/);
-      // The update form itself gets no hint.
-      expect((await e.run(todoWriteTool, { update: [{ item: 2, status: 'completed' }] })).content).not.toMatch(/Next time/);
-      // Changing the steps is what `todos` is for: reworded, added or removed items get no hint.
-      const reworded: { todos: TodoItem[] } = { todos: [{ content: 'Scaffold', status: 'completed' }, { content: 'Build the CLI', status: 'completed' }, { content: 'Test', status: 'in_progress' }] };
-      expect((await e.run(todoWriteTool, reworded)).content).not.toMatch(/Next time/);
-      expect((await e.run(todoWriteTool, { todos: [...reworded.todos, { content: 'Report', status: 'pending' }] })).content).not.toMatch(/Next time/);
-      expect((await e.run(todoWriteTool, { todos: reworded.todos.slice(0, 2) })).content).not.toMatch(/Next time/);
-    } finally {
-      await e.cleanup();
-    }
   });
 
   it('todo_write refuses an update without a list, out-of-range items, and ambiguous arguments', async () => {

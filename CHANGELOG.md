@@ -1,9 +1,5 @@
 # Changelog
 
-## Unreleased
-
-- **Faster task lists on models that resend them.** When the model resends the whole task list only to change statuses, the result now shows it the shorter `update` call it could have sent instead. That call takes about a tenth of the output tokens, which is time saved on a local model.
-
 ## 0.7.1 — 2026-12-01
 
 - **Playwright 1.65.1** drives the browser tool (it was 1.63.0). The browser still gets every Chrome feature Playwright 1.65 turns off, along with the extension's own privacy list.

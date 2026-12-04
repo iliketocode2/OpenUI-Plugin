@@ -33,7 +33,8 @@
 <text x="474.4666666666667" y="208" font-size="11" fill="#5b6880">7.5 min</text>
 <text x="236" y="245" font-size="13" fill="#1f2a44" text-anchor="end">Task list kept to the end</text>
 <text x="256" y="238" font-size="11" fill="#5b6880">no passing run</text>
-<text x="256" y="252" font-size="11" fill="#5b6880">no passing run</text>
+<path d="M250,242 H309.31666666666666 Q313.31666666666666,242 313.31666666666666,246 V250 Q313.31666666666666,254 309.31666666666666,254 H250 Z" fill="#f47230"><title>qwen3.6:27b, todo: 2.2 min</title></path>
+<text x="319.31666666666666" y="252" font-size="11" fill="#5b6880">2.2 min</text>
 <text x="236" y="289" font-size="13" fill="#1f2a44" text-anchor="end">Fix bugs until tests pass</text>
 <path d="M250,272 H295.3 Q299.3,272 299.3,276 V280 Q299.3,284 295.3,284 H250 Z" fill="#257de0"><title>qwen3.5:9b, bugfix: 1.7 min</title></path>
 <text x="305.3" y="282" font-size="11" fill="#5b6880">1.7 min</text>
