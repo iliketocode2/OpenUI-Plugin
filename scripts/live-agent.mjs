@@ -17,5 +17,7 @@ await esbuild.build({
   loader: { '.md': 'text' },
   logLevel: 'warning',
 });
+// OWUI_BUILD_ONLY=1 stops here: scripts/bench-matrix.mjs builds once, then runs the bundle itself so it can stop it.
+if (process.env.OWUI_BUILD_ONLY === '1') process.exit(0);
 const r = spawnSync(process.execPath, [out], { stdio: 'inherit', env: process.env });
 process.exit(r.status ?? 1);

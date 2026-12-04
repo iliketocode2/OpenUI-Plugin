@@ -6,9 +6,21 @@
 // `npm run smoke:agent` reads (OWUI_BASE_URL, OWUI_CONTEXT, OWUI_THINKING). Usage:
 //   OWUI_MODELS=qwen3.5:9b,qwen3.6:27b OWUI_TASKS=code,bugfix OWUI_RUNS=5 node scripts/bench-matrix.mjs bench/results/<name>.jsonl
 // Draw the charts with `node scripts/bench-charts.mjs bench/results/<name>.jsonl`.
-import { spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+//
+// So that the numbers mean what they say:
+// - It refuses to start with uncommitted changes (OWUI_ALLOW_DIRTY=1 overrides), so the commit it records is the code
+//   that ran. The bundle is built once, at the start.
+// - Each run is stopped, with every process it started, after OWUI_RUN_TIMEOUT_MIN (default 30) minutes, which counts
+//   as a failure, or after OWUI_STALL_MIN (default 15) minutes without any output, which is treated as a hung server.
+// - A run that ends in a server or connection error, or stalls, or crashes before reporting, says nothing about the
+//   model: it is logged as an `infra` line, the server is waited for, and the run is retried (OWUI_INFRA_RETRIES,
+//   default 3). If it still fails, the benchmark stops, and rerunning it later carries on from there.
+// - The results record the machine (OWUI_HARDWARE adds a note such as the GPU), the model digests, and for every run
+//   the free memory before it and how much of the model sat in GPU memory, so slow runs can be explained.
+import { spawn, spawnSync } from 'node:child_process';
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { cpus, freemem, totalmem } from 'node:os';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -20,40 +32,78 @@ if (!outFile || !process.env.OWUI_API_KEY || !process.env.OWUI_MODELS) {
 const models = process.env.OWUI_MODELS.split(',').map((m) => m.trim()).filter(Boolean);
 const tasks = (process.env.OWUI_TASKS ?? 'code,scaffold,multistep,todo,bugfix,refactor').split(',').map((t) => t.trim()).filter(Boolean);
 const runs = Math.max(1, Number(process.env.OWUI_RUNS ?? 5));
-/** A run that takes longer than this is stopped and counted as a failure. */
 const timeoutMs = Number(process.env.OWUI_RUN_TIMEOUT_MIN ?? 30) * 60_000;
+const stallMs = Number(process.env.OWUI_STALL_MIN ?? 15) * 60_000;
+const infraRetries = Number(process.env.OWUI_INFRA_RETRIES ?? 3);
+const baseUrl = (process.env.OWUI_BASE_URL ?? 'http://localhost:8090').replace(/\/+$/, '');
+/** Ollama itself, for model digests and how much of a model is in GPU memory. Optional: failures are recorded as null. */
+const ollamaUrl = (process.env.OLLAMA_URL ?? 'http://localhost:11434').replace(/\/+$/, '');
 const logDir = join(root, 'out', 'bench-logs');
+const liveJs = join(root, 'out', 'live', 'agent.live.js');
 mkdirSync(logDir, { recursive: true });
 mkdirSync(dirname(outFile), { recursive: true });
 
+const git = (...args) => spawnSync('git', args, { cwd: root, encoding: 'utf8' }).stdout?.trim() ?? '';
+// Uncommitted changes, apart from the results file this run writes.
+const ownFile = relative(root, resolve(outFile)).replace(/\\/g, '/');
+const dirty = git('status', '--porcelain', '--untracked-files=no')
+  .split('\n')
+  .map((l) => l.slice(3).trim())
+  .filter((f) => f && f !== ownFile);
+if (dirty.length && process.env.OWUI_ALLOW_DIRTY !== '1') {
+  process.stdout.write(`Uncommitted changes, so the recorded commit would not be the code that ran:\n  ${dirty.join('\n  ')}\nCommit them, or set OWUI_ALLOW_DIRTY=1.\n`);
+  process.exit(2);
+}
+
+const getJson = (url, init) =>
+  fetch(url, { signal: AbortSignal.timeout(10_000), ...init })
+    .then((r) => (r.ok ? r.json() : null))
+    .catch(() => null);
+
+/** How much of `model` is loaded into GPU memory, from 0 to 1, or null when Ollama can't be asked. */
+async function gpuShare(model) {
+  const ps = await getJson(`${ollamaUrl}/api/ps`);
+  const m = ps?.models?.find((x) => x.name === model || x.model === model);
+  return m && m.size ? Math.round((m.size_vram / m.size) * 100) / 100 : null;
+}
+
+const build = spawnSync(process.execPath, [join(root, 'scripts', 'live-agent.mjs')], { cwd: root, env: { ...process.env, OWUI_BUILD_ONLY: '1' }, encoding: 'utf8' });
+if (build.status !== 0) {
+  process.stdout.write(`Build failed:\n${build.stdout}${build.stderr}\n`);
+  process.exit(1);
+}
+
 const done = new Set();
 if (existsSync(outFile)) {
-  for (const line of readFileSync(outFile, 'utf8').split('\n')) {
-    if (!line.trim()) continue;
-    const r = JSON.parse(line);
-    if (r.kind === 'run') done.add(`${r.model}|${r.task}|${r.run}`);
+  const lines = readFileSync(outFile, 'utf8').split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l));
+  const meta = lines.find((l) => l.kind === 'meta');
+  const head = git('rev-parse', '--short', 'HEAD');
+  if (meta && meta.commit !== head && process.env.OWUI_ALLOW_DIRTY !== '1') {
+    process.stdout.write(`${outFile} was started at commit ${meta.commit}, but HEAD is ${head}. Use a new results file, or set OWUI_ALLOW_DIRTY=1.\n`);
+    process.exit(2);
   }
+  for (const r of lines) if (r.kind === 'run') done.add(`${r.model}|${r.task}|${r.run}`);
 } else {
   const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-  const git = spawnSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: root, encoding: 'utf8' }).stdout.trim();
-  const ollama = spawnSync('ollama', ['--version'], { encoding: 'utf8' }).stdout?.trim().split('\n').at(-1) ?? '';
-  const version = await fetch(`${(process.env.OWUI_BASE_URL ?? 'http://localhost:8090').replace(/\/+$/, '')}/api/version`)
-    .then((r) => r.json())
-    .then((j) => j.version)
-    .catch(() => 'unknown');
+  const tags = await getJson(`${ollamaUrl}/api/tags`);
   writeFileSync(
     outFile,
     `${JSON.stringify({
       kind: 'meta',
       started: new Date().toISOString(),
       extension: pkg.version,
-      commit: git,
-      openWebUI: version,
-      ollama,
+      commit: git('rev-parse', '--short', 'HEAD'),
+      dirty,
+      openWebUI: (await getJson(`${baseUrl}/api/version`))?.version ?? 'unknown',
+      ollama: (await getJson(`${ollamaUrl}/api/version`))?.version ?? 'unknown',
+      modelDigests: Object.fromEntries(models.map((m) => [m, tags?.models?.find((x) => x.name === m || x.model === m)?.digest?.slice(0, 12) ?? null])),
       node: process.version,
       platform: `${process.platform} ${process.arch}`,
+      hardware: { cpu: cpus()[0]?.model?.trim() ?? 'unknown', cores: cpus().length, ramGB: Math.round(totalmem() / 2 ** 30), note: process.env.OWUI_HARDWARE ?? null },
       context: Number(process.env.OWUI_CONTEXT ?? 16384),
       thinking: process.env.OWUI_THINKING === '1',
+      timeoutMin: timeoutMs / 60_000,
+      stallMin: stallMs / 60_000,
       models,
       tasks,
       runs,
@@ -61,31 +111,105 @@ if (existsSync(outFile)) {
   );
 }
 
+/** Stops a run and every process it started (the agent's shells and servers too). */
+function killTree(pid) {
+  if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore' });
+  else {
+    try {
+      process.kill(-pid, 'SIGKILL');
+    } catch {
+      /* already gone */
+    }
+  }
+}
+
+/**
+ * Runs one task with its output going straight to a log file, not a pipe: a pipe held open by a process the run left
+ * behind would keep the benchmark waiting long after the run was stopped.
+ */
+function runOnce(env, logPath) {
+  return new Promise((finish) => {
+    const fd = openSync(logPath, 'w');
+    const started = Date.now();
+    const child = spawn(process.execPath, [liveJs], { cwd: root, env, stdio: ['ignore', fd, fd], detached: process.platform !== 'win32', windowsHide: true });
+    closeSync(fd);
+    let stopped = null;
+    let size = 0;
+    let lastOutput = Date.now();
+    const watch = setInterval(() => {
+      const now = statSync(logPath).size;
+      if (now !== size) {
+        size = now;
+        lastOutput = Date.now();
+      }
+      if (Date.now() - started > timeoutMs) stopped = 'timeout';
+      else if (Date.now() - lastOutput > stallMs) stopped = 'stalled';
+      if (stopped) {
+        clearInterval(watch);
+        killTree(child.pid);
+      }
+    }, 5_000);
+    child.on('exit', (code) => {
+      clearInterval(watch);
+      finish({ code, stopped, seconds: Math.round((Date.now() - started) / 1000) });
+    });
+  });
+}
+
+/** Waits up to 15 minutes for Open WebUI to answer again after a server failure. */
+async function waitForServer() {
+  for (let i = 0; i < 30; i++) {
+    await new Promise((r) => setTimeout(r, 30_000));
+    if (await getJson(`${baseUrl}/api/version`)) return true;
+  }
+  return false;
+}
+
 for (let run = 1; run <= runs; run++) {
   for (const model of models) {
     for (const task of tasks) {
-      const key = `${model}|${task}|${run}`;
-      if (done.has(key)) continue;
-      const started = Date.now();
-      const r = spawnSync(process.execPath, [join(root, 'scripts', 'live-agent.mjs')], {
-        cwd: root,
-        env: { ...process.env, OWUI_MODEL: model, OWUI_TASK: task, OWUI_WARM: '1' },
-        encoding: 'utf8',
-        timeout: timeoutMs,
-        maxBuffer: 64 * 1024 * 1024,
-      });
-      const stdout = r.stdout ?? '';
-      const safe = `${model}-${task}-${run}`.replace(/[^\w.-]+/g, '_');
-      writeFileSync(join(logDir, `${safe}.log`), `${stdout}\n${r.stderr ?? ''}`);
-      const line = stdout.split('\n').find((l) => l.startsWith('metrics-json: '));
-      const warm = /warm-up: ([\d.]+)s/.exec(stdout);
-      const timedOut = r.error?.code === 'ETIMEDOUT' || r.signal === 'SIGTERM';
-      const metrics = line
-        ? JSON.parse(line.slice('metrics-json: '.length))
-        : { task, pass: false, seconds: Math.round((Date.now() - started) / 1000), modelTurns: null, outputTokens: null, toolCalls: null, todoWrite: null, todoAccepted: null, todoUpdates: null, failedTools: null, maxCallsPerTurn: null };
-      const record = { kind: 'run', model, run, ...metrics, task, warmSeconds: warm ? Number(warm[1]) : null, exit: r.status, timedOut, finished: new Date().toISOString() };
-      appendFileSync(outFile, `${JSON.stringify(record)}\n`);
-      process.stdout.write(`[${record.finished}] ${model} ${task} run ${run}: ${record.pass ? 'PASS' : timedOut ? 'TIMEOUT' : 'FAIL'} ${record.seconds}s\n`);
+      if (done.has(`${model}|${task}|${run}`)) continue;
+      for (let attempt = 1; ; attempt++) {
+        const freeMemGB = Math.round((freemem() / 2 ** 30) * 10) / 10;
+        const safe = `${model}-${task}-${run}${attempt > 1 ? `-retry${attempt - 1}` : ''}`.replace(/[^\w.-]+/g, '_');
+        const logPath = join(logDir, `${safe}.log`);
+        const env = { ...process.env, OWUI_MODEL: model, OWUI_TASK: task, OWUI_WARM: '1', OWUI_VERBOSE: '1' };
+        const r = await runOnce(env, logPath);
+        const share = await gpuShare(model);
+        const log = readFileSync(logPath, 'utf8');
+        const line = log.split('\n').find((l) => l.startsWith('metrics-json: '));
+        const metrics = line ? JSON.parse(line.slice('metrics-json: '.length)) : null;
+        const warm = /warm-up: ([\d.]+)s/.exec(log);
+        // The model's failure: it ran out of time, or it finished and the check failed. Anything else is the server's.
+        const infra = r.stopped === 'stalled' ? 'no output for the stall limit' : metrics?.infraError ?? (!metrics && r.stopped !== 'timeout' ? `exited ${r.code} before reporting` : null);
+        const finished = new Date().toISOString();
+        if (infra) {
+          appendFileSync(outFile, `${JSON.stringify({ kind: 'infra', model, task, run, attempt, reason: infra, log: relative(root, logPath), finished })}\n`);
+          process.stdout.write(`[${finished}] ${model} ${task} run ${run}: SERVER PROBLEM (${infra}), attempt ${attempt}\n`);
+          if (attempt > infraRetries || !(await waitForServer())) {
+            process.stdout.write(`Stopping: the server still fails. Rerun the same command later to carry on.\n`);
+            process.exit(3);
+          }
+          continue;
+        }
+        const record = {
+          kind: 'run',
+          model,
+          run,
+          ...(metrics ?? { pass: false, seconds: r.seconds, modelTurns: null, outputTokens: null, toolCalls: null, todoWrite: null, todoAccepted: null, todoUpdates: null, failedTools: null, maxCallsPerTurn: null, why: 'timed out' }),
+          task,
+          timedOut: r.stopped === 'timeout',
+          warmSeconds: warm ? Number(warm[1]) : null,
+          freeMemGB,
+          gpuShare: share,
+          attempts: attempt,
+          exit: r.code,
+          finished,
+        };
+        appendFileSync(outFile, `${JSON.stringify(record)}\n`);
+        process.stdout.write(`[${finished}] ${model} ${task} run ${run}: ${record.pass ? 'PASS' : record.timedOut ? 'TIMEOUT' : `FAIL (${record.why ?? 'see log'})`} ${record.seconds}s\n`);
+        break;
+      }
     }
   }
 }

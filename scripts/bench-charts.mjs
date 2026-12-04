@@ -124,7 +124,8 @@ function chart({ theme, title, subtitle, value, label, max, ticks, tickLabel }) 
   return out.join('\n');
 }
 
-const subtitleBase = `${meta.runs ?? '?'} runs per model and task · OWUI Agent ${meta.extension ?? '?'} · Ollama ${String(meta.ollama ?? '?').replace(/^ollama version is /, '')} · context ${meta.context ?? '?'} · thinking ${meta.thinking ? 'on' : 'off'}`;
+const hw = meta.hardware ? ` · ${meta.hardware.note ?? `${meta.hardware.cpu}, ${meta.hardware.ramGB} GB RAM`}` : '';
+const subtitleBase = `${meta.runs ?? '?'} runs per model and task · OWUI Agent ${meta.extension ?? '?'} · Ollama ${String(meta.ollama ?? '?').replace(/^ollama version is /, '')} · context ${meta.context ?? '?'} · thinking ${meta.thinking ? 'on' : 'off'}${hw}`;
 const maxSeconds = Math.max(60, ...present.flatMap((m) => tasks.map((t) => cell(m, t).seconds ?? 0)));
 const step = maxSeconds <= 300 ? 60 : maxSeconds <= 900 ? 120 : maxSeconds <= 1800 ? 300 : 600;
 const timeMax = Math.ceil(maxSeconds / step) * step;

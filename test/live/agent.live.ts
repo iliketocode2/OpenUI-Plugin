@@ -1,8 +1,8 @@
-import { spawnSync } from 'node:child_process';
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { setLogger } from '../../src/log';
 import { createHarness, tools } from '../helpers/agent';
+import { type Check, checkCode, checkMultistep, checkScaffold, testsPass } from './checks';
 
 const BASE = (process.env.OWUI_BASE_URL ?? 'http://localhost:8090').replace(/\/+$/, '');
 const MODEL = process.env.OWUI_MODEL ?? 'qwen3.6:27b';
@@ -82,11 +82,6 @@ async function seed(workspace: string, files: Record<string, string>): Promise<v
     await mkdir(path.dirname(path.join(workspace, rel)), { recursive: true });
     await writeFile(path.join(workspace, rel), text);
   }
-}
-
-/** The project's own tests, run by the benchmark rather than trusted from the agent's report. */
-function testsPass(workspace: string): boolean {
-  return spawnSync(process.execPath, ['--test'], { cwd: workspace, encoding: 'utf8', timeout: 60_000 }).status === 0;
 }
 
 async function sourceText(workspace: string): Promise<string> {
@@ -169,7 +164,8 @@ async function main(): Promise<void> {
         return false;
       }
     };
-    const todoUpdates = todoCalls.filter((c) => isUpdate(c.args)).length;    // The first call that did the work, by whichever tool the model chose for it.
+    const todoUpdates = todoCalls.filter((c) => isUpdate(c.args)).length;
+    // The first call that did the work, by whichever tool the model chose for it.
     const firstWork = calls.find((c) => c.name === 'write_file' || c.name === 'edit_file' || c.name === 'run_command');
     const filesMade = async () => {
       for (const name of ['a', 'b', 'c']) {
@@ -177,36 +173,55 @@ async function main(): Promise<void> {
       }
       return true;
     };
-    const ran =
+    const checkTodo = async (): Check => {
+      // The list was kept while working: created no later than the turn of the first file write or command, changed
+      // again in a later turn, and ends complete, with the three files really made. Whether changes used `update` or
+      // resent the list is a matter of speed, not correctness, so it is reported as todoUpdates rather than failing the
+      // run. (Compaction could hide early calls; this task is far too short to trigger it.)
+      if (!todoCalls.length) return 'no task list was kept';
+      if (!firstWork) return 'no file was written and no command was run';
+      if (todoCalls[0]!.turn > firstWork.turn) return 'the list was created after the work started';
+      if (!todoCalls.some((c) => c.turn > firstWork.turn)) return 'the list never changed after the work started';
+      if (!h.session.todos.length || !h.session.todos.every((t) => t.status === 'completed')) return 'the list does not end complete';
+      return (await filesMade()) ? '' : 'a.txt, b.txt or c.txt is missing or wrong';
+    };
+    const checkRefactor = async (): Check => {
+      // Renamed everywhere, still exported, the tests kept (not deleted to make them pass), and the tests still pass.
+      const src = await sourceText(h.workspace);
+      if (/\bfmtMoney\b/.test(src)) return 'fmtMoney is still used';
+      if (!/export function formatCurrency\b/.test(src)) return 'formatCurrency is not exported';
+      const tests = await readFile(path.join(h.workspace, 'test', 'format.test.js'), 'utf8').catch(() => '');
+      if (!/test\('report'/.test(tests) || !/formatCurrency\(3\)/.test(tests)) return 'the tests were removed or no longer test formatCurrency';
+      return testsPass(h.workspace) ? '' : 'the tests fail when the benchmark runs them';
+    };
+    const checkBugfix = async (): Check => {
+      // Fixed for real: the untouched tests pass when the benchmark runs them.
+      if ((await readFile(path.join(h.workspace, 'test', 'cart.test.js'), 'utf8').catch(() => '')) !== SEEDS.bugfix?.['test/cart.test.js']) return 'the tests were changed';
+      return testsPass(h.workspace) ? '' : 'the tests fail when the benchmark runs them';
+    };
+    const why: string =
       TASK === 'bugfix'
-        ? // Fixed for real: the untouched tests pass when the benchmark runs them.
-          (await readFile(path.join(h.workspace, 'test', 'cart.test.js'), 'utf8').catch(() => '')) === SEEDS.bugfix?.['test/cart.test.js'] &&
-          testsPass(h.workspace)
+        ? await checkBugfix()
         : TASK === 'refactor'
-          ? // Renamed everywhere, still exported, and the tests still pass.
-            await sourceText(h.workspace).then((src) => !/\bfmtMoney\b/.test(src) && /export function formatCurrency\b/.test(src)) && testsPass(h.workspace)
-          : TASK === 'web'
-        ? cards.some((c) => c.tool === 'web_search' && c.status === 'done') && cards.some((c) => c.tool === 'web_fetch' && c.status === 'done') && /vitest\.dev/i.test(finalText)
-        : TASK === 'scaffold'
-          ? cards.some((c) => c.tool === 'run_command' && c.status === 'done' && /check\.js/.test(`${c.title}\n${c.input ?? ''}`))
-          : TASK === 'hi'
-            ? cards.length === 0 && finalText.trim().length > 0
-          : TASK === 'todo'
-            ? // The list was kept while working: created no later than the turn of the first file write or command,
-              // changed again in a later turn, and ends complete, with the three files really made. Whether changes used
-              // `update` or resent the list is a matter of speed, not correctness, so it is reported as todoUpdates rather
-              // than failing the run. (Compaction could hide early calls; this task is far too short to trigger it.)
-              firstWork !== undefined &&
-              todoCalls.length > 0 &&
-              todoCalls[0]!.turn <= firstWork.turn &&
-              todoCalls.some((c) => c.turn > firstWork.turn) &&
-              h.session.todos.length > 0 &&
-              h.session.todos.every((t) => t.status === 'completed') &&
-              (await filesMade())
-          : TASK === 'multistep'
-            ? // The last test run decides: a failure that the agent fixed and re-ran is fine.
-              cards.filter((c) => c.tool === 'run_command' && /npm (?:run )?test|node --test/.test(c.input ?? '')).at(-1)?.status === 'done'
-            : cards.some((c) => c.tool === 'run_command' && c.status === 'done' && /Hello, sovereign world/.test(c.output ?? ''));
+          ? await checkRefactor()
+          : TASK === 'scaffold'
+            ? await checkScaffold(h.workspace)
+            : TASK === 'multistep'
+              ? await checkMultistep(h.workspace)
+              : TASK === 'todo'
+                ? await checkTodo()
+                : TASK === 'code'
+                  ? await checkCode(h.workspace)
+                  : TASK === 'web'
+                    ? cards.some((c) => c.tool === 'web_search' && c.status === 'done') && cards.some((c) => c.tool === 'web_fetch' && c.status === 'done') && /vitest\.dev/i.test(finalText)
+                      ? ''
+                      : 'no completed web_search and web_fetch, or no vitest.dev citation'
+                    : cards.length === 0 && finalText.trim().length > 0
+                      ? ''
+                      : 'expected a plain reply without tool calls';
+    // A server or connection failure says nothing about the model: the benchmark retries those runs instead of counting them.
+    const infraError = errors.find((e) => /Request to .* failed|stream failed|HTTP 5\d\d|Cannot connect|ECONNREFUSED|ECONNRESET|fetch failed|socket hang up/i.test(e)) ?? null;
+    const ran = why === '' && !infraError;
     if (TASK === 'web') process.stdout.write(`approvals: ${h.approvalsSeen.map((a) => `${a.tool}(${a.approval?.editable?.value ?? ''})`).join(', ')}\n`);
     if (TASK === 'code') process.stdout.write(`\nhello.js: ${JSON.stringify(content.trim())}\n`);
     if (TASK === 'todo') {
@@ -217,6 +232,8 @@ async function main(): Promise<void> {
     }
     process.stdout.write(`final: ${JSON.stringify(final && 'text' in final ? final.text.trim().slice(0, 300) : '')}\n`);
     if (errors.length) process.stdout.write(`notices:\n${errors.map((e) => `  - ${e}`).join('\n')}\n`);
+    if (why) process.stdout.write(`check: ${why}\n`);
+    if (infraError) process.stdout.write(`server error: ${infraError}\n`);
     process.stdout.write(`\n${ran ? 'PASS' : 'FAIL'}: ${cards.length} tool calls in ${Math.round((Date.now() - started) / 1000)}s; usage=${JSON.stringify(h.session.usage)}\n`);
     process.stdout.write(
       `metrics: ${modelTurns} model turns, ${outputTokens} output tokens, ${cards.length} tool calls (${cards.filter((c) => c.tool === 'todo_write').length} todo_write), ${Math.round((Date.now() - started) / 1000)}s\n`,
@@ -226,6 +243,8 @@ async function main(): Promise<void> {
       `metrics-json: ${JSON.stringify({
         task: TASK,
         pass: ran,
+        why: why || null,
+        infraError,
         seconds: Math.round((Date.now() - started) / 1000),
         modelTurns,
         outputTokens,
