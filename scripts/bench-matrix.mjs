@@ -46,9 +46,10 @@ mkdirSync(dirname(outFile), { recursive: true });
 const git = (...args) => spawnSync('git', args, { cwd: root, encoding: 'utf8' }).stdout?.trim() ?? '';
 // Uncommitted changes, apart from the results file this run writes.
 const ownFile = relative(root, resolve(outFile)).replace(/\\/g, '/');
-const dirty = git('status', '--porcelain', '--untracked-files=no')
+// Read untrimmed: each line starts with a two-letter status that can begin with a space (" M file").
+const dirty = (spawnSync('git', ['status', '--porcelain', '--untracked-files=no'], { cwd: root, encoding: 'utf8' }).stdout ?? '')
   .split('\n')
-  .map((l) => l.slice(3).trim())
+  .map((l) => l.slice(3).replace(/^.* -> /, '').trim())
   .filter((f) => f && f !== ownFile);
 if (dirty.length && process.env.OWUI_ALLOW_DIRTY !== '1') {
   process.stdout.write(`Uncommitted changes, so the recorded commit would not be the code that ran:\n  ${dirty.join('\n  ')}\nCommit them, or set OWUI_ALLOW_DIRTY=1.\n`);
