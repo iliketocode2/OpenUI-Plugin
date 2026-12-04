@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { setLogger } from '../../src/log';
 import { createHarness, tools } from '../helpers/agent';
@@ -244,6 +244,14 @@ async function main(): Promise<void> {
         maxCallsPerTurn: Math.max(0, ...batches),
       })}\n`,
     );
+    // A failed run's workspace is kept where OWUI_KEEP_WORKSPACE says (scripts/bench-matrix.mjs sets it per run), so the
+    // failure can be audited after the harness deletes the original.
+    const keep = process.env.OWUI_KEEP_WORKSPACE;
+    if (!ran && keep) {
+      await rm(keep, { recursive: true, force: true });
+      await cp(await realpath(h.workspace), keep, { recursive: true }).catch((e: unknown) => process.stdout.write(`  could not keep the workspace: ${String(e)}\n`));
+      process.stdout.write(`kept workspace: ${keep}\n`);
+    }
     process.exitCode = ran ? 0 : 1;
   } finally {
     clearInterval(timer);

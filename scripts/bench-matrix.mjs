@@ -20,7 +20,7 @@
 // - The results record the machine (OWUI_HARDWARE adds a note such as the GPU), the model digests, and for every run
 //   the free memory before it and how much of the model sat in GPU memory, so slow runs can be explained.
 import { spawn, spawnSync } from 'node:child_process';
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { cpus, freemem, totalmem } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -190,7 +190,10 @@ for (let run = 1; run <= runs; run++) {
         const tries = (priorAttempts.get(`${model}|${task}|${run}`) ?? 0) + attempt;
         const safe = `${model}-${task}-${run}${tries > 1 ? `-retry${tries - 1}` : ''}`.replace(/[^\w.-]+/g, '_');
         const logPath = join(logDir, `${safe}.log`);
-        const env = { ...process.env, OWUI_MODEL: model, OWUI_TASK: task, OWUI_WARM: '1', OWUI_VERBOSE: '1' };
+        // Failed runs leave their workspace here, named like the log, for auditing.
+        const keepDir = join(root, 'out', 'bench-workspaces', safe);
+        rmSync(keepDir, { recursive: true, force: true });
+        const env = { ...process.env, OWUI_MODEL: model, OWUI_TASK: task, OWUI_WARM: '1', OWUI_VERBOSE: '1', OWUI_KEEP_WORKSPACE: keepDir };
         const r = await runOnce(env, logPath);
         const share = await gpuShare(model);
         const log = readFileSync(logPath, 'utf8');
@@ -221,6 +224,7 @@ for (let run = 1; run <= runs; run++) {
           freeMemGB,
           gpuShare: share,
           attempts: attempt,
+          keptWorkspace: existsSync(keepDir) && !(metrics?.pass ?? false) ? relative(root, keepDir) : null,
           exit: r.code,
           finished,
         };
