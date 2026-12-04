@@ -1,7 +1,7 @@
 // The benchmark's own checks of what an agent left in its workspace. Each reruns or inspects the result itself rather
 // than trusting the agent's report. They are kept apart from agent.live.ts so the unit tests can try them on fixtures.
 import { spawnSync } from 'node:child_process';
-import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -20,16 +20,44 @@ export function node(cwd: string, args: string[]): { status: number | null; stdo
 /** Each check returns why it failed, or '' when it passed, so the log says what went wrong. */
 export type Check = Promise<string>;
 
-/** Runs `fn` on a throwaway copy of `dir`, so the checks never change what the agent left behind. */
+/**
+ * Runs `fn` on a throwaway copy of `dir`, so the checks never change what the agent left behind. The workspace may be
+ * a link (the harness opens it through a junction), so the copy starts from the real folder: copying the link itself
+ * needs symlink rights on Windows, and where it worked, `fn` would get the agent's real files to change.
+ */
 export async function onCopy<T>(dir: string, fn: (copy: string) => Promise<T>): Promise<T> {
   const parent = await mkdtemp(path.join(tmpdir(), 'owui-bench-'));
   const copy = path.join(parent, path.basename(dir));
   try {
-    await cp(dir, copy, { recursive: true });
+    await cp(await realpath(dir), copy, { recursive: true });
     return await fn(copy);
   } finally {
     await rm(parent, { recursive: true, force: true }).catch(() => undefined);
   }
+}
+
+/** The text of every file in the project's src/ and test/ folders. */
+async function sourceText(ws: string): Promise<string> {
+  const out: string[] = [];
+  for (const dir of ['src', 'test']) {
+    for (const name of await readdir(path.join(ws, dir)).catch(() => [] as string[])) {
+      out.push(await readFile(path.join(ws, dir, name), 'utf8').catch(() => ''));
+    }
+  }
+  return out.join('\n');
+}
+
+/**
+ * fmtMoney renamed to formatCurrency: renamed everywhere in code (the old name may stay in a test title or a comment),
+ * still exported in any form, the tests kept rather than deleted to make them pass, and the tests still passing.
+ */
+export async function checkRefactor(ws: string): Check {
+  const src = await sourceText(ws);
+  if (/\bfmtMoney\s*\(|\bfunction\s+fmtMoney\b|\b(?:const|let|var)\s+fmtMoney\b|(?:import|export)\s*\{[^}]*\bfmtMoney\b/.test(src)) return 'fmtMoney is still used';
+  if (!/\bexport\s+(?:async\s+)?function\s+formatCurrency\b|\bexport\s+(?:const|let|var)\s+formatCurrency\b|\bexport\s*\{[^}]*\bformatCurrency\b/.test(src)) return 'formatCurrency is not exported';
+  const tests = await readFile(path.join(ws, 'test', 'format.test.js'), 'utf8').catch(() => '');
+  if (!/test\(\s*['"`]report['"`]/.test(tests) || !/formatCurrency\(\s*3\s*\)/.test(tests)) return 'the tests were removed or no longer test formatCurrency';
+  return testsPass(ws) ? '' : 'the tests fail when the benchmark runs them';
 }
 
 /** hello.js prints exactly the line asked for when the benchmark runs it. */
@@ -92,13 +120,26 @@ export async function checkMultistep(ws: string): Check {
     try { removeNote(two, 99); } catch {}
     if (JSON.stringify(two) !== before) fail('removeNote changed its input for a missing index');
     const text = formatNotes(two);
-    if (typeof text !== 'string' || !text.includes('first') || !text.includes('second')) fail('formatNotes does not show the notes');
+    // The prompt doesn't say what formatNotes returns: text, or lines to print, both count.
+    const shown = Array.isArray(text) ? text.join('\\n') : String(text);
+    if (!shown.includes('first') || !shown.includes('second')) fail('formatNotes does not show the notes');
     if (JSON.stringify(two) !== before) fail('formatNotes changed its input');
   `;
   const r = node(dir, ['--input-type=module', '-e', probe]);
   if (r.status !== 0) return r.stdout.trim() || `src/notes.js failed to load or threw (exit ${r.status})`;
   return onCopy(dir, async (copy) => {
-    const add = node(copy, ['src/cli.js', 'add', 'bench-note']);
+    // The prompt doesn't say what the CLI does without a notes.json, so if it fails with no such file, start it with an
+    // empty list and try again.
+    const hadFile = await stat(path.join(copy, 'notes.json')).then(
+      () => true,
+      () => false,
+    );
+    let add = node(copy, ['src/cli.js', 'add', 'bench-note']);
+    if (add.status !== 0 && !hadFile) {
+      await rm(path.join(copy, 'notes.json'), { force: true });
+      await writeFile(path.join(copy, 'notes.json'), '[]');
+      add = node(copy, ['src/cli.js', 'add', 'bench-note']);
+    }
     const list = node(copy, ['src/cli.js', 'list']);
     return add.status === 0 && list.status === 0 && list.stdout.includes('bench-note') ? '' : 'the CLI did not add and then list a note';
   });

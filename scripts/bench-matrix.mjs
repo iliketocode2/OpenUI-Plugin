@@ -9,9 +9,11 @@
 //
 // So that the numbers mean what they say:
 // - It refuses to start with uncommitted changes (OWUI_ALLOW_DIRTY=1 overrides), so the commit it records is the code
-//   that ran. The bundle is built once, at the start.
+//   that ran, and refuses to resume a results file started at another commit or with other settings. The bundle is
+//   built once, at the start.
 // - Each run is stopped, with every process it started, after OWUI_RUN_TIMEOUT_MIN (default 30) minutes, which counts
-//   as a failure, or after OWUI_STALL_MIN (default 15) minutes without any output, which is treated as a hung server.
+//   as a failure, or after OWUI_STALL_MIN (default 15) minutes without any output, which means the run's process froze
+//   (it writes a line a minute while alive; a hung server is caught by the session's own timeouts and reported).
 // - A run that ends in a server or connection error, or stalls, or crashes before reporting, says nothing about the
 //   model: it is logged as an `infra` line, the server is waited for, and the run is retried (OWUI_INFRA_RETRIES,
 //   default 3). If it still fails, the benchmark stops, and rerunning it later carries on from there.
@@ -75,6 +77,8 @@ if (build.status !== 0) {
 }
 
 const done = new Set();
+/** Server-problem attempts already logged per run, so a resumed benchmark gives its retry logs new names. */
+const priorAttempts = new Map();
 if (existsSync(outFile)) {
   const lines = readFileSync(outFile, 'utf8').split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l));
   const meta = lines.find((l) => l.kind === 'meta');
@@ -83,7 +87,18 @@ if (existsSync(outFile)) {
     process.stdout.write(`${outFile} was started at commit ${meta.commit}, but HEAD is ${head}. Use a new results file, or set OWUI_ALLOW_DIRTY=1.\n`);
     process.exit(2);
   }
-  for (const r of lines) if (r.kind === 'run') done.add(`${r.model}|${r.task}|${r.run}`);
+  // One results file, one set of settings: a resumed run with another context size or model list would mix them.
+  const now = { context: Number(process.env.OWUI_CONTEXT ?? 16384), thinking: process.env.OWUI_THINKING === '1', models: models.join(','), tasks: tasks.join(',') };
+  const then = { context: meta?.context, thinking: meta?.thinking, models: meta?.models?.join(','), tasks: meta?.tasks?.join(',') };
+  const differ = Object.keys(now).filter((k) => now[k] !== then[k]);
+  if (meta && differ.length) {
+    process.stdout.write(`${outFile} was started with different settings (${differ.map((k) => `${k}: ${then[k]} then, ${now[k]} now`).join('; ')}). Use a new results file.\n`);
+    process.exit(2);
+  }
+  for (const r of lines) {
+    if (r.kind === 'run') done.add(`${r.model}|${r.task}|${r.run}`);
+    else if (r.kind === 'infra') priorAttempts.set(`${r.model}|${r.task}|${r.run}`, (priorAttempts.get(`${r.model}|${r.task}|${r.run}`) ?? 0) + 1);
+  }
 } else {
   const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
   const tags = await getJson(`${ollamaUrl}/api/tags`);
@@ -172,7 +187,8 @@ for (let run = 1; run <= runs; run++) {
       if (done.has(`${model}|${task}|${run}`)) continue;
       for (let attempt = 1; ; attempt++) {
         const freeMemGB = Math.round((freemem() / 2 ** 30) * 10) / 10;
-        const safe = `${model}-${task}-${run}${attempt > 1 ? `-retry${attempt - 1}` : ''}`.replace(/[^\w.-]+/g, '_');
+        const tries = (priorAttempts.get(`${model}|${task}|${run}`) ?? 0) + attempt;
+        const safe = `${model}-${task}-${run}${tries > 1 ? `-retry${tries - 1}` : ''}`.replace(/[^\w.-]+/g, '_');
         const logPath = join(logDir, `${safe}.log`);
         const env = { ...process.env, OWUI_MODEL: model, OWUI_TASK: task, OWUI_WARM: '1', OWUI_VERBOSE: '1' };
         const r = await runOnce(env, logPath);
@@ -199,7 +215,8 @@ for (let run = 1; run <= runs; run++) {
           run,
           ...(metrics ?? { pass: false, seconds: r.seconds, modelTurns: null, outputTokens: null, toolCalls: null, todoWrite: null, todoAccepted: null, todoUpdates: null, failedTools: null, maxCallsPerTurn: null, why: 'timed out' }),
           task,
-          timedOut: r.stopped === 'timeout',
+          // A run that reported its result before the limit hit finished its work; only its cleanup was cut short.
+          timedOut: r.stopped === 'timeout' && !metrics,
           warmSeconds: warm ? Number(warm[1]) : null,
           freeMemGB,
           gpuShare: share,

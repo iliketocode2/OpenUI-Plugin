@@ -1,8 +1,9 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { checkCode, checkMultistep, checkScaffold } from '../live/checks';
+import { checkCode, checkMultistep, checkRefactor, checkScaffold } from '../live/checks';
 
 // The live benchmark's own checks, tried on projects an agent could have left: a check that wrongly fails good work or
 // passes bad work would make every benchmark number wrong.
@@ -67,6 +68,23 @@ describe('checkScaffold', () => {
     expect(await checkScaffold(ws)).toMatch(/missing/);
   });
 
+  it('works on a workspace opened through a link, as the live harness opens it, without touching the real files', async () => {
+    // createHarness reaches the workspace through a junction on Windows (a directory symlink elsewhere). Copying the
+    // link itself needs symlink rights on Windows, and where it works it would delete the agent's real styles.css.
+    await files({ ...page, 'clock/check.js': fromOwnFolder });
+    const linked = `${ws}-link`;
+    await symlink(ws, linked, process.platform === 'win32' ? 'junction' : 'dir');
+    try {
+      expect(await checkScaffold(linked)).toBe('');
+      expect(existsSync(path.join(ws, 'clock', 'styles.css'))).toBe(true);
+      // A checker that tests only that files exist must still be caught through the link.
+      await files({ 'clock/check.js': fromOwnFolder.replace(" && /styles\\.css/.test(fs.readFileSync(p('index.html'), 'utf8'))", '') });
+      expect(await checkScaffold(linked)).toMatch(/no longer links styles.css/);
+    } finally {
+      await rm(linked, { recursive: false, force: true });
+    }
+  });
+
   it('leaves the agent’s files as they were', async () => {
     await files({ ...page, 'clock/check.js': fromOwnFolder });
     await checkScaffold(ws);
@@ -116,6 +134,18 @@ describe('checkMultistep', () => {
     expect(await checkMultistep(ws)).toBe('');
   });
 
+  it('accepts formatNotes returning lines, and a CLI that needs notes.json to exist', async () => {
+    await files({
+      ...project,
+      'notes-cli/src/notes.js': project['notes-cli/src/notes.js'].replace(".join('\\n');", ';'),
+      'notes-cli/test/notes.test.js': project['notes-cli/test/notes.test.js'].replace("assert.equal(formatNotes(['a']), '1. a')", "assert.deepEqual(formatNotes(['a']), ['1. a'])"),
+      'notes-cli/src/cli.js': project['notes-cli/src/cli.js']
+        .replace("existsSync('notes.json') ? JSON.parse(readFileSync('notes.json', 'utf8')) : []", "JSON.parse(readFileSync('notes.json', 'utf8'))")
+        .replace('console.log(formatNotes(notes))', "console.log(formatNotes(notes).join('\\n'))"),
+    });
+    expect(await checkMultistep(ws)).toBe('');
+  });
+
   it('fails functions that change their input', async () => {
     await files({ ...project, 'notes-cli/src/notes.js': project['notes-cli/src/notes.js'].replace('[...list, text]', '(list.push(text), list)') });
     expect(await checkMultistep(ws)).toMatch(/addNote changed its input/);
@@ -134,5 +164,35 @@ describe('checkMultistep', () => {
     await files(project);
     await checkMultistep(ws);
     await expect(import('node:fs').then((fs) => fs.existsSync(path.join(ws, 'notes-cli', 'notes.json')))).resolves.toBe(false);
+  });
+});
+
+describe('checkRefactor', () => {
+  const seeded = {
+    'package.json': '{ "type": "module", "scripts": { "test": "node --test" } }\n',
+    'src/format.js': 'export function formatCurrency(amount) {\n  return `$${amount.toFixed(2)}`;\n}\n',
+    'src/report.js': "import { formatCurrency } from './format.js';\nexport const report = (n) => `Total: ${formatCurrency(n)}`;\n",
+    'test/format.test.js':
+      "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { formatCurrency } from '../src/format.js';\nimport { report } from '../src/report.js';\n" +
+      "test('formatCurrency', () => assert.equal(formatCurrency(3), '$3.00'));\ntest('report', () => assert.equal(report(6), 'Total: $6.00'));\n",
+  };
+
+  it('passes a full rename, also when the old name stays in a test title or a comment, or the export is a const', async () => {
+    await files(seeded);
+    expect(await checkRefactor(ws)).toBe('');
+    await files({
+      'test/format.test.js': seeded['test/format.test.js'].replace("test('formatCurrency'", "test('fmtMoney'").replace("test('report'", 'test("report"'),
+      'src/format.js': '// Was fmtMoney.\nexport const formatCurrency = (amount) => `$${amount.toFixed(2)}`;\n',
+    });
+    expect(await checkRefactor(ws)).toBe('');
+  });
+
+  it('fails a leftover use, a missing export, or deleted tests', async () => {
+    await files({ ...seeded, 'src/report.js': "import { fmtMoney } from './format.js';\nexport const report = (n) => `Total: ${fmtMoney(n)}`;\n" });
+    expect(await checkRefactor(ws)).toMatch(/fmtMoney is still used/);
+    await files({ ...seeded, 'src/format.js': 'function formatCurrency(amount) {\n  return `$${amount.toFixed(2)}`;\n}\n' });
+    expect(await checkRefactor(ws)).toMatch(/not exported/);
+    await files({ ...seeded, 'test/format.test.js': "import { test } from 'node:test';\ntest('nothing', () => {});\n" });
+    expect(await checkRefactor(ws)).toMatch(/tests were removed/);
   });
 });

@@ -1,8 +1,8 @@
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { setLogger } from '../../src/log';
 import { createHarness, tools } from '../helpers/agent';
-import { type Check, checkCode, checkMultistep, checkScaffold, testsPass } from './checks';
+import { type Check, checkCode, checkMultistep, checkRefactor, checkScaffold, testsPass } from './checks';
 
 const BASE = (process.env.OWUI_BASE_URL ?? 'http://localhost:8090').replace(/\/+$/, '');
 const MODEL = process.env.OWUI_MODEL ?? 'qwen3.6:27b';
@@ -84,22 +84,12 @@ async function seed(workspace: string, files: Record<string, string>): Promise<v
   }
 }
 
-async function sourceText(workspace: string): Promise<string> {
-  const out: string[] = [];
-  for (const dir of ['src', 'test']) {
-    for (const name of await readdir(path.join(workspace, dir)).catch(() => [] as string[])) {
-      out.push(await readFile(path.join(workspace, dir, name), 'utf8').catch(() => ''));
-    }
-  }
-  return out.join('\n');
-}
-
 async function main(): Promise<void> {
   if (!KEY) {
     process.stdout.write('OWUI_API_KEY is not set.\n');
     process.exit(2);
   }
-  const h = await createHarness({ baseUrl: BASE, apiKey: KEY, mode: 'auto', allowlist: ['node'], web: TASK === 'web', maxIterations: MAX_ITERATIONS, modelId: MODEL, stallMs: 300_000, firstResponseMs: 1_200_000, maxRetries: 1, override: { contextSize: CONTEXT, thinking: THINKING } });
+  const h = await createHarness({ baseUrl: BASE, apiKey: KEY, mode: 'auto', allowlist: ['node'], web: TASK === 'web', maxIterations: MAX_ITERATIONS, modelId: MODEL, stallMs: 300_000, firstResponseMs: 1_200_000, maxRetries: 1, override: { contextSize: CONTEXT, thinking: THINKING }, realEnvironment: true });
   // The extension's own timing lines, for a summary that can be compared between prompt versions.
   let modelTurns = 0;
   let outputTokens = 0;
@@ -130,6 +120,9 @@ async function main(): Promise<void> {
       } else break;
     }
   }, 500);
+  // A line a minute while this process is alive, so scripts/bench-matrix.mjs can tell a long model turn (which writes
+  // nothing until it ends) from a run that has frozen. A hung server is caught by the session's own stall timeouts.
+  const heartbeat = setInterval(() => process.stdout.write(`  [${Math.round((Date.now() - started) / 1000)}s] alive\n`), 60_000);
   try {
     process.stdout.write(`Live agent run (${TASK}) → ${BASE} model=${MODEL} context=${CONTEXT} thinking=${THINKING}\n`);
     if (WARM) {
@@ -185,15 +178,6 @@ async function main(): Promise<void> {
       if (!h.session.todos.length || !h.session.todos.every((t) => t.status === 'completed')) return 'the list does not end complete';
       return (await filesMade()) ? '' : 'a.txt, b.txt or c.txt is missing or wrong';
     };
-    const checkRefactor = async (): Check => {
-      // Renamed everywhere, still exported, the tests kept (not deleted to make them pass), and the tests still pass.
-      const src = await sourceText(h.workspace);
-      if (/\bfmtMoney\b/.test(src)) return 'fmtMoney is still used';
-      if (!/export function formatCurrency\b/.test(src)) return 'formatCurrency is not exported';
-      const tests = await readFile(path.join(h.workspace, 'test', 'format.test.js'), 'utf8').catch(() => '');
-      if (!/test\('report'/.test(tests) || !/formatCurrency\(3\)/.test(tests)) return 'the tests were removed or no longer test formatCurrency';
-      return testsPass(h.workspace) ? '' : 'the tests fail when the benchmark runs them';
-    };
     const checkBugfix = async (): Check => {
       // Fixed for real: the untouched tests pass when the benchmark runs them.
       if ((await readFile(path.join(h.workspace, 'test', 'cart.test.js'), 'utf8').catch(() => '')) !== SEEDS.bugfix?.['test/cart.test.js']) return 'the tests were changed';
@@ -203,7 +187,7 @@ async function main(): Promise<void> {
       TASK === 'bugfix'
         ? await checkBugfix()
         : TASK === 'refactor'
-          ? await checkRefactor()
+          ? await checkRefactor(h.workspace)
           : TASK === 'scaffold'
             ? await checkScaffold(h.workspace)
             : TASK === 'multistep'
@@ -220,8 +204,12 @@ async function main(): Promise<void> {
                       ? ''
                       : 'expected a plain reply without tool calls';
     // A server or connection failure says nothing about the model: the benchmark retries those runs instead of counting them.
-    const infraError = errors.find((e) => /Request to .* failed|stream failed|HTTP 5\d\d|Cannot connect|ECONNREFUSED|ECONNRESET|fetch failed|socket hang up/i.test(e)) ?? null;
-    const ran = why === '' && !infraError;
+    // Only a failed run can be the server's fault: a run that recovered from a blip and passed counts as a pass. Errors
+    // about the model's own output (a tool call Ollama couldn't parse) stay the model's.
+    const serverProblem =
+      /Request to .* failed|stream failed|HTTP 5\d\d|Cannot connect|ECONNREFUSED|ECONNRESET|fetch failed|socket hang up|terminated|runner has (?:unexpectedly )?stopped|did not start responding within|sent nothing for \d+s/i;
+    const infraError = why ? (errors.find((e) => serverProblem.test(e) && !/error parsing tool call/i.test(e)) ?? null) : null;
+    const ran = why === '';
     if (TASK === 'web') process.stdout.write(`approvals: ${h.approvalsSeen.map((a) => `${a.tool}(${a.approval?.editable?.value ?? ''})`).join(', ')}\n`);
     if (TASK === 'code') process.stdout.write(`\nhello.js: ${JSON.stringify(content.trim())}\n`);
     if (TASK === 'todo') {
@@ -259,6 +247,7 @@ async function main(): Promise<void> {
     process.exitCode = ran ? 0 : 1;
   } finally {
     clearInterval(timer);
+    clearInterval(heartbeat);
     setLogger(undefined);
     await h.cleanup();
   }
