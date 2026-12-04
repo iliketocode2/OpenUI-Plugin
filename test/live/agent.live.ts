@@ -152,6 +152,22 @@ async function main(): Promise<void> {
     const final = h.session.transcript.filter((t) => t.kind === 'assistant').at(-1);
     const errors = h.session.transcript.filter((t) => t.kind === 'error' || t.kind === 'warning').map((t) => (t as { text: string }).text);
     const finalText = final && 'text' in final ? final.text : '';
+    // Every tool call the model made, in order, with the turn it was in and the result it got back.
+    const wire = h.session.wireMessages();
+    const results = new Map(wire.filter((m) => m.role === 'tool').map((m) => [m.tool_call_id, typeof m.content === 'string' ? m.content : JSON.stringify(m.content)]));
+    const calls = wire
+      .filter((m) => m.role === 'assistant')
+      .flatMap((m, turn) => (m.tool_calls ?? []).map((c) => ({ turn, name: c.function.name, args: c.function.arguments, result: results.get(c.id) ?? '' })));
+    // Only calls the tool accepted: a refused todo_write (no list yet, item out of range) changed nothing.
+    const todoCalls = calls.filter((c) => c.name === 'todo_write' && c.result.startsWith('Task list ('));
+    const isUpdate = (args: string) => {
+      try {
+        return (JSON.parse(args) as { update?: unknown }).update !== undefined;
+      } catch {
+        return false;
+      }
+    };
+    const todoUpdates = todoCalls.filter((c) => isUpdate(c.args)).length;
     const ran =
       TASK === 'bugfix'
         ? // Fixed for real: the untouched tests pass when the benchmark runs them.
@@ -167,8 +183,11 @@ async function main(): Promise<void> {
           : TASK === 'hi'
             ? cards.length === 0 && finalText.trim().length > 0
           : TASK === 'todo'
-            ? // The list was kept with status updates by item number, and ends complete.
-              h.session.wireMessages().some((m) => m.tool_calls?.some((c) => c.function.name === 'todo_write' && /"update"\s*:/.test(c.function.arguments))) &&
+            ? // The list was kept while working: created no later than the turn that wrote the first file, changed at least
+              // once after that, and ends complete. Whether changes used `update` or resent the list is a matter of
+              // speed, not correctness, so it is reported as todoUpdates rather than failing the run.
+              todoCalls.length >= 2 &&
+              todoCalls[0]!.turn <= (calls.find((c) => c.name === 'write_file' || c.name === 'edit_file')?.turn ?? Infinity) &&
               h.session.todos.length > 0 &&
               h.session.todos.every((t) => t.status === 'completed')
           : TASK === 'multistep'
@@ -178,11 +197,9 @@ async function main(): Promise<void> {
     if (TASK === 'web') process.stdout.write(`approvals: ${h.approvalsSeen.map((a) => `${a.tool}(${a.approval?.editable?.value ?? ''})`).join(', ')}\n`);
     if (TASK === 'code') process.stdout.write(`\nhello.js: ${JSON.stringify(content.trim())}\n`);
     if (TASK === 'todo') {
-      const forms = h.session
-        .wireMessages()
-        .flatMap((m) => m.tool_calls ?? [])
-        .filter((c) => c.function.name === 'todo_write')
-        .map((c) => (/"update"\s*:/.test(c.function.arguments) ? 'update' : 'full list'));
+      const forms = calls
+        .filter((c) => c.name === 'todo_write')
+        .map((c) => `${isUpdate(c.args) ? 'update' : 'full list'}${c.result.startsWith('Task list (') ? '' : ' (refused)'}`);
       process.stdout.write(`todo_write calls: ${forms.join(', ') || 'none'}; final statuses: ${h.session.todos.map((t) => t.status).join(', ') || 'none'}\n`);
     }
     process.stdout.write(`final: ${JSON.stringify(final && 'text' in final ? final.text.trim().slice(0, 300) : '')}\n`);
@@ -201,6 +218,7 @@ async function main(): Promise<void> {
         outputTokens,
         toolCalls: cards.length,
         todoWrite: cards.filter((c) => c.tool === 'todo_write').length,
+        todoUpdates,
         failedTools: cards.filter((c) => c.status === 'error').length,
         maxCallsPerTurn: Math.max(0, ...batches),
       })}\n`,

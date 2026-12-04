@@ -171,4 +171,13 @@ const totals = present.map((m) => {
   return `${rs.filter((r) => r.pass).length}/${rs.length}`;
 });
 process.stdout.write([header, sep, ...rows, `| **All tasks** | ${totals.map((x) => `**${x}**`).join(' | ')} | ${present.map(() => '').join(' | ')} |`].join('\n') + '\n');
-process.stdout.write(`\nwrote assets/bench-pass-{light,dark}.svg and assets/bench-time-{light,dark}.svg\n`);
+// How task lists were kept: status changes sent with `update`, out of all accepted todo_write calls after the first.
+// Runs recorded before todoUpdates existed are left out rather than counted as zero.
+for (const m of present) {
+  const rs = runs.filter((r) => r.model === m && r.task === 'todo' && r.todoUpdates != null && r.todoWrite != null);
+  if (!rs.length) continue;
+  const updates = rs.reduce((n, r) => n + r.todoUpdates, 0);
+  const changes = rs.reduce((n, r) => n + Math.max(0, r.todoWrite - 1), 0);
+  process.stdout.write(`\n${m} task list: ${updates} of about ${changes} later todo_write calls used \`update\` (${rs.length} runs)`);
+}
+process.stdout.write(`\n\nwrote assets/bench-pass-{light,dark}.svg and assets/bench-time-{light,dark}.svg\n`);

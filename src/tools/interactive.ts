@@ -85,8 +85,15 @@ export const todoWriteTool: Tool<{ todos?: TodoItem[]; update?: TodoUpdate[] }> 
       return fail('Pass either `todos` (the whole list) or `update` (status changes by item number), not both or neither.');
     }
     let todos: TodoItem[];
+    let hint = '';
     if (args.todos) {
       todos = args.todos;
+      // Models often resend the whole list just to change statuses, which costs about ten times the output tokens of
+      // an update. When the items are the same and only statuses changed, show the update that would have done it.
+      const current = ctx.todos();
+      const sameItems = current.length > 0 && current.length === todos.length && current.every((t, i) => String(t.content ?? '').trim() === String(todos[i]?.content ?? '').trim());
+      const changes = sameItems ? todos.flatMap((t, i) => (t.status !== current[i]!.status ? [{ item: i + 1, status: t.status }] : [])) : [];
+      if (changes.length) hint = `\nOnly statuses changed. Next time send just the changes: {"update": ${JSON.stringify(changes)}}`;
     } else {
       const current = ctx.todos();
       if (!current.length) return fail('There is no task list yet. Create it with `todos` first.');
@@ -104,7 +111,7 @@ export const todoWriteTool: Tool<{ todos?: TodoItem[]; update?: TodoUpdate[] }> 
         // The list lives in the conversation rather than the system prompt, so changing it never invalidates the prompt cache.
         // It is numbered so the model can refer to items in later updates.
         const mark = (s: TodoItem['status']) => (s === 'completed' ? 'x' : s === 'in_progress' ? '~' : ' ');
-        return ok(`Task list (${done}/${todos.length} done):\n${todos.map((t, i) => `${i + 1}. [${mark(t.status)}] ${t.content}`).join('\n')}`);
+        return ok(`Task list (${done}/${todos.length} done):\n${todos.map((t, i) => `${i + 1}. [${mark(t.status)}] ${t.content}`).join('\n')}${hint}`);
       },
     };
   },
