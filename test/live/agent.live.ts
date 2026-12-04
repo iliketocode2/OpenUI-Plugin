@@ -160,14 +160,24 @@ async function main(): Promise<void> {
       .flatMap((m, turn) => (m.tool_calls ?? []).map((c) => ({ turn, name: c.function.name, args: c.function.arguments, result: results.get(c.id) ?? '' })));
     // Only calls the tool accepted: a refused todo_write (no list yet, item out of range) changed nothing.
     const todoCalls = calls.filter((c) => c.name === 'todo_write' && c.result.startsWith('Task list ('));
+    // `"update": null` beside a full list is dropped before the tool runs, so only a real value counts as an update.
     const isUpdate = (args: string) => {
       try {
-        return (JSON.parse(args) as { update?: unknown }).update !== undefined;
+        const u = (JSON.parse(args) as { update?: unknown }).update;
+        return Array.isArray(u) || typeof u === 'string';
       } catch {
         return false;
       }
     };
     const todoUpdates = todoCalls.filter((c) => isUpdate(c.args)).length;
+    // The first call that did the work, by whichever tool the model chose for it.
+    const firstWork = calls.find((c) => c.name === 'write_file' || c.name === 'edit_file' || c.name === 'run_command');
+    const filesMade = async () => {
+      for (const name of ['a', 'b', 'c']) {
+        if ((await readFile(path.join(h.workspace, `${name}.txt`), 'utf8').catch(() => '')).trim() !== name) return false;
+      }
+      return true;
+    };
     const ran =
       TASK === 'bugfix'
         ? // Fixed for real: the untouched tests pass when the benchmark runs them.
@@ -183,13 +193,17 @@ async function main(): Promise<void> {
           : TASK === 'hi'
             ? cards.length === 0 && finalText.trim().length > 0
           : TASK === 'todo'
-            ? // The list was kept while working: created no later than the turn that wrote the first file, changed at least
-              // once after that, and ends complete. Whether changes used `update` or resent the list is a matter of
-              // speed, not correctness, so it is reported as todoUpdates rather than failing the run.
-              todoCalls.length >= 2 &&
-              todoCalls[0]!.turn <= (calls.find((c) => c.name === 'write_file' || c.name === 'edit_file')?.turn ?? Infinity) &&
+            ? // The list was kept while working: created no later than the turn of the first file write or command,
+              // changed again in a later turn, and ends complete, with the three files really made. Whether changes used
+              // `update` or resent the list is a matter of speed, not correctness, so it is reported as todoUpdates rather
+              // than failing the run. (Compaction could hide early calls; this task is far too short to trigger it.)
+              firstWork !== undefined &&
+              todoCalls.length > 0 &&
+              todoCalls[0]!.turn <= firstWork.turn &&
+              todoCalls.some((c) => c.turn > firstWork.turn) &&
               h.session.todos.length > 0 &&
-              h.session.todos.every((t) => t.status === 'completed')
+              h.session.todos.every((t) => t.status === 'completed') &&
+              (await filesMade())
           : TASK === 'multistep'
             ? // The last test run decides: a failure that the agent fixed and re-ran is fine.
               cards.filter((c) => c.tool === 'run_command' && /npm (?:run )?test|node --test/.test(c.input ?? '')).at(-1)?.status === 'done'
@@ -218,6 +232,7 @@ async function main(): Promise<void> {
         outputTokens,
         toolCalls: cards.length,
         todoWrite: cards.filter((c) => c.tool === 'todo_write').length,
+        todoAccepted: todoCalls.length,
         todoUpdates,
         failedTools: cards.filter((c) => c.status === 'error').length,
         maxCallsPerTurn: Math.max(0, ...batches),

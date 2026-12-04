@@ -174,10 +174,11 @@ process.stdout.write([header, sep, ...rows, `| **All tasks** | ${totals.map((x) 
 // How task lists were kept: status changes sent with `update`, out of all accepted todo_write calls after the first.
 // Runs recorded before todoUpdates existed are left out rather than counted as zero.
 for (const m of present) {
-  const rs = runs.filter((r) => r.model === m && r.task === 'todo' && r.todoUpdates != null && r.todoWrite != null);
+  const rs = runs.filter((r) => r.model === m && r.task === 'todo' && r.todoUpdates != null && r.todoAccepted != null);
   if (!rs.length) continue;
   const updates = rs.reduce((n, r) => n + r.todoUpdates, 0);
-  const changes = rs.reduce((n, r) => n + Math.max(0, r.todoWrite - 1), 0);
-  process.stdout.write(`\n${m} task list: ${updates} of about ${changes} later todo_write calls used \`update\` (${rs.length} runs)`);
+  const changes = rs.reduce((n, r) => n + Math.max(0, r.todoAccepted - 1), 0);
+  const lists = rs.filter((r) => r.todoAccepted > 0).length;
+  process.stdout.write(`\n${m} task list: created a list in ${lists} of ${rs.length} runs; ${updates} of ${changes} later todo_write calls used \`update\``);
 }
 process.stdout.write(`\n\nwrote assets/bench-pass-{light,dark}.svg and assets/bench-time-{light,dark}.svg\n`);
