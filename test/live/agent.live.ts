@@ -1,4 +1,5 @@
-import { readFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { setLogger } from '../../src/log';
 import { createHarness, tools } from '../helpers/agent';
@@ -8,7 +9,7 @@ const MODEL = process.env.OWUI_MODEL ?? 'qwen3.6:27b';
 const KEY = process.env.OWUI_API_KEY;
 const CONTEXT = Number(process.env.OWUI_CONTEXT ?? 16384);
 const THINKING = process.env.OWUI_THINKING === '1';
-const TASKS = ['code', 'scaffold', 'multistep', 'todo', 'hi', 'web'] as const;
+const TASKS = ['code', 'scaffold', 'multistep', 'todo', 'bugfix', 'refactor', 'hi', 'web'] as const;
 const TASK: (typeof TASKS)[number] = TASKS.find((t) => t === process.env.OWUI_TASK) ?? 'code';
 /** OWUI_WARM=1 warms the model up first, as the extension does when it connects, and times it separately. */
 const WARM = process.env.OWUI_WARM === '1';
@@ -31,7 +32,72 @@ const PROMPTS = {
     'In a new folder clock, create a small static page that shows the current time: index.html, styles.css and clock.js, updating every second. ' +
     'Then write clock/check.js, a node script that exits with code 1 unless all three files exist and index.html links styles.css and clock.js. Run it with node to verify, then report briefly.',
   web: 'Use web_search to find the official Vitest documentation page about mocking modules, then use web_fetch to read it. Answer in two sentences: how does vi.mock handle being written below the imports? Cite the URL you read.',
+  bugfix:
+    'The tests in this project fail. Run npm test, find and fix the bugs in src/cart.js without changing the tests, ' +
+    'run npm test again until it passes, and report briefly what was wrong.',
+  refactor:
+    'Rename the function fmtMoney to formatCurrency everywhere in this project (its definition and every use, including the tests), ' +
+    'keeping its behavior the same. Run npm test to confirm, and report briefly.',
 };
+
+const PACKAGE_JSON = '{\n  "name": "bench",\n  "type": "module",\n  "scripts": { "test": "node --test" }\n}\n';
+
+/** Projects the bugfix and refactor tasks start from. The checks below rerun the tests themselves. */
+const SEEDS: Partial<Record<(typeof TASKS)[number], Record<string, string>>> = {
+  bugfix: {
+    'package.json': PACKAGE_JSON,
+    'src/cart.js':
+      '// Prices are in dollars. Each item is { name, price, qty }.\n' +
+      'export function total(items) {\n  return items.reduce((sum, item) => sum + item.price, 0);\n}\n\n' +
+      '// Takes `percent` off `amount`, rounded to cents.\n' +
+      'export function applyDiscount(amount, percent) {\n  return amount - percent;\n}\n',
+    'test/cart.test.js':
+      "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { total, applyDiscount } from '../src/cart.js';\n\n" +
+      "test('total multiplies price by quantity', () => assert.equal(total([{ name: 'a', price: 2.5, qty: 2 }, { name: 'b', price: 1, qty: 3 }]), 8));\n" +
+      "test('total of an empty cart is 0', () => assert.equal(total([]), 0));\n" +
+      "test('applyDiscount takes a percentage', () => assert.equal(applyDiscount(200, 15), 170));\n" +
+      "test('applyDiscount rounds to cents', () => assert.equal(applyDiscount(9.99, 10), 8.99));\n",
+  },
+  refactor: {
+    'package.json': PACKAGE_JSON,
+    'src/format.js':
+      'export function fmtDate(date) {\n  return date.toISOString().slice(0, 10);\n}\n\n' +
+      'export function fmtMoney(amount) {\n  return `$${amount.toFixed(2)}`;\n}\n',
+    'src/invoice.js':
+      "import { fmtMoney } from './format.js';\n\n" +
+      'export function invoiceLine(item) {\n  return `${item.name}: ${fmtMoney(item.price * item.qty)}`;\n}\n',
+    'src/report.js':
+      "import { fmtDate, fmtMoney } from './format.js';\nimport { invoiceLine } from './invoice.js';\n\n" +
+      'export function report(date, items) {\n  const total = items.reduce((sum, item) => sum + item.price * item.qty, 0);\n' +
+      "  return [`Report ${fmtDate(date)}`, ...items.map(invoiceLine), `Total: ${fmtMoney(total)}`].join('\\n');\n}\n",
+    'test/format.test.js':
+      "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { fmtMoney } from '../src/format.js';\nimport { report } from '../src/report.js';\n\n" +
+      "test('fmtMoney', () => assert.equal(fmtMoney(3), '$3.00'));\n" +
+      "test('report', () => assert.equal(report(new Date('2026-01-02T00:00:00Z'), [{ name: 'Tea', price: 2, qty: 3 }]), 'Report 2026-01-02\\nTea: $6.00\\nTotal: $6.00'));\n",
+  },
+};
+
+async function seed(workspace: string, files: Record<string, string>): Promise<void> {
+  for (const [rel, text] of Object.entries(files)) {
+    await mkdir(path.dirname(path.join(workspace, rel)), { recursive: true });
+    await writeFile(path.join(workspace, rel), text);
+  }
+}
+
+/** The project's own tests, run by the benchmark rather than trusted from the agent's report. */
+function testsPass(workspace: string): boolean {
+  return spawnSync(process.execPath, ['--test'], { cwd: workspace, encoding: 'utf8', timeout: 60_000 }).status === 0;
+}
+
+async function sourceText(workspace: string): Promise<string> {
+  const out: string[] = [];
+  for (const dir of ['src', 'test']) {
+    for (const name of await readdir(path.join(workspace, dir)).catch(() => [] as string[])) {
+      out.push(await readFile(path.join(workspace, dir, name), 'utf8').catch(() => ''));
+    }
+  }
+  return out.join('\n');
+}
 
 async function main(): Promise<void> {
   if (!KEY) {
@@ -76,6 +142,8 @@ async function main(): Promise<void> {
       process.stdout.write(`warm-up: ${((Date.now() - started) / 1000).toFixed(1)}s\n`);
       started = Date.now();
     }
+    const seeded = SEEDS[TASK];
+    if (seeded) await seed(h.workspace, seeded);
     await h.session.send(PROMPTS[TASK], h.ctx);
     clearInterval(timer);
     const cards = tools(h.session);
@@ -85,7 +153,14 @@ async function main(): Promise<void> {
     const errors = h.session.transcript.filter((t) => t.kind === 'error' || t.kind === 'warning').map((t) => (t as { text: string }).text);
     const finalText = final && 'text' in final ? final.text : '';
     const ran =
-      TASK === 'web'
+      TASK === 'bugfix'
+        ? // Fixed for real: the untouched tests pass when the benchmark runs them.
+          (await readFile(path.join(h.workspace, 'test', 'cart.test.js'), 'utf8').catch(() => '')) === SEEDS.bugfix?.['test/cart.test.js'] &&
+          testsPass(h.workspace)
+        : TASK === 'refactor'
+          ? // Renamed everywhere, still exported, and the tests still pass.
+            await sourceText(h.workspace).then((src) => !/\bfmtMoney\b/.test(src) && /export function formatCurrency\b/.test(src)) && testsPass(h.workspace)
+          : TASK === 'web'
         ? cards.some((c) => c.tool === 'web_search' && c.status === 'done') && cards.some((c) => c.tool === 'web_fetch' && c.status === 'done') && /vitest\.dev/i.test(finalText)
         : TASK === 'scaffold'
           ? cards.some((c) => c.tool === 'run_command' && c.status === 'done' && /check\.js/.test(`${c.title}\n${c.input ?? ''}`))
