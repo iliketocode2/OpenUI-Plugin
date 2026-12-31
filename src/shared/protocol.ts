@@ -237,6 +237,7 @@ export type FromWebview =
   | { type: 'setContextSize'; id: string }
   | { type: 'setMode'; mode: AgentMode }
   | { type: 'implementPlan' }
+  | { type: 'setBaseUrl' }
   | { type: 'setApiKey' }
   | { type: 'openSettings' }
   | { type: 'refreshModels' }

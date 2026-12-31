@@ -212,7 +212,7 @@ export class AgentController implements vscode.Disposable {
       },
     });
     if (value === undefined) return;
-    await updateModelOverride(id, { contextSize: Number(value.replace(/[_,\s]/g, '')) });
+    await updateModelOverride(model.id, { contextSize: Number(value.replace(/[_,\s]/g, '')) });
     this.emitState();
     this.warmUp();
   }

@@ -68,6 +68,11 @@
     },
     "commands": [
       {
+        "command": "owuiAgent.setBaseUrl",
+        "title": "Set Server Address",
+        "category": "OWUI Agent"
+      },
+      {
         "command": "owuiAgent.setApiKey",
         "title": "Set API Key",
         "category": "OWUI Agent"

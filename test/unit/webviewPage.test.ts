@@ -474,6 +474,62 @@ describe('chat view page', () => {
   });
 });
 
+describe('first run', () => {
+  const unconnected = (connection: Partial<ViewState['connection']>): ViewState => {
+    const { selectedModel: _none, ...state } = viewState([]);
+    return { ...state, models: [], sovereignty: 'none', connection: { baseUrl: '', insecure: false, hasKey: false, status: 'error', ...connection } };
+  };
+  const primaries = () => page.locator('.setup .btn').allTextContents();
+
+  it('asks for the address, then the key, with one button at a time and no error', async () => {
+    await send({ type: 'state', state: unconnected({ baseUrlError: 'Set the address of your Open WebUI server first.' }) });
+    await page.waitForSelector('.setup');
+    expect(await primaries()).toEqual(['Set server address']);
+    expect(await page.locator('[role="alert"]').count()).toBe(0);
+    expect(await page.getAttribute('#prompt', 'placeholder')).toBe('Finish the setup above to start.');
+    await page.getByRole('button', { name: 'Set server address' }).click();
+    expect(await posted('setBaseUrl')).toHaveLength(1);
+
+    await send({ type: 'state', state: unconnected({ baseUrl: 'http://localhost:8080', error: 'No API key is set.' }) });
+    await expect.poll(primaries).toEqual(['Set API key']);
+    expect(await page.textContent('.setup-done')).toContain('http://localhost:8080');
+    await page.getByRole('button', { name: 'Set API key' }).click();
+    expect(await posted('setApiKey')).toHaveLength(1);
+    await page.getByRole('button', { name: 'Change server address' }).click();
+    expect(await posted('setBaseUrl')).toHaveLength(2);
+
+    await send({ type: 'state', state: viewState([]) });
+    await expect.poll(() => page.locator('.setup').count()).toBe(0);
+    expect(await page.locator('#model').count()).toBe(1);
+  });
+
+  it('says what is wrong with an address that is not one', async () => {
+    await send({ type: 'state', state: unconnected({ baseUrl: 'localhost:8080', hasKey: true, baseUrlError: 'The base URL must start with http:// or https://.' }) });
+    await expect.poll(() => page.locator('.setup-invalid').allTextContents()).toEqual(['The base URL must start with http:// or https://.']);
+    expect(await primaries()).toEqual(['Set server address']);
+  });
+
+  it('shows a server that cannot be reached as an error, with ways to fix it', async () => {
+    await send({ type: 'state', state: unconnected({ baseUrl: 'http://localhost:8080', hasKey: true, error: 'Connection refused.' }) });
+    await expect.poll(() => page.locator('.banner-error').textContent()).toContain('Connection refused.');
+    expect(await page.locator('.setup').count()).toBe(0);
+    await page.getByRole('button', { name: 'Change server address' }).click();
+    await page.getByRole('button', { name: 'Retry' }).click();
+    expect([(await posted('setBaseUrl')).length, (await posted('refreshModels')).length]).toEqual([1, 1]);
+  });
+
+  it('keeps the privacy notice short, with the details one click away', async () => {
+    await send({ type: 'state', state: { ...viewState([]), noticeAcknowledged: false } });
+    const details = page.locator('.notice details p').last();
+    await page.waitForSelector('.notice');
+    expect(await details.isVisible()).toBe(false);
+    await page.getByText('Learn more').click();
+    expect(await details.textContent()).toContain('unless you added them to your allowlist');
+    await page.getByRole('button', { name: 'Got it' }).click();
+    expect(await posted('acknowledgeNotice')).toHaveLength(1);
+  });
+});
+
 describe('steering while the agent works', () => {
   it('queues a message with Ctrl+Enter or Queue while the agent works, and shows it with Edit and Remove', async () => {
     await send({ type: 'state', state: viewState([], true) });

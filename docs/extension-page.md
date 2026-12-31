@@ -53,9 +53,8 @@ What the extension cannot guarantee:
 ## Quick start
 
 1. Install OWUI Agent from the Extensions view (search for `iliketocode2.owui-agent`), or download the `.vsix` from [Releases](https://github.com/iliketocode2/OpenUI-Plugin/releases) and use **Install from VSIX…** in the Extensions view's `…` menu.
-2. Set **OWUI Agent › Base URL** to your Open WebUI address, for example `http://localhost:8080`. There is no default; the chat view asks for it until it is set.
-3. Run **OWUI Agent: Set API Key**.
-4. Open the **OWUI Agent** view (the chat bubble with `>UI` in the activity bar), pick a model, and describe what you want built.
+2. Open the **OWUI Agent** view (the chat bubble with `>UI` in the activity bar). It asks for your Open WebUI address, for example `http://localhost:8080` (there is no default), and then for your API key.
+3. Pick a model, and describe what you want built.
 
 The agent runs commands and reads instructions from workspace files, so it only runs in folders you trust. It is turned off in Restricted Mode and in virtual workspaces.
 
@@ -119,5 +118,7 @@ Releases are published from version tags by CI; see [docs/RELEASING.md](https://
 OWUI Agent is in preview. [Report a bug or suggest an idea](https://github.com/iliketocode2/OpenUI-Plugin/issues/new/choose), especially if you use macOS or Linux. To contribute code, see [CONTRIBUTING.md](https://github.com/iliketocode2/OpenUI-Plugin/blob/main/CONTRIBUTING.md). Report security problems privately; see [SECURITY.md](https://github.com/iliketocode2/OpenUI-Plugin/blob/main/SECURITY.md).
 
 ## License
+
+OWUI Agent is an independent project. It is not affiliated with or endorsed by Open WebUI.
 
 [MIT](https://github.com/iliketocode2/OpenUI-Plugin/blob/main/LICENSE). The licenses of the bundled and shipped packages are in [THIRD_PARTY_NOTICES.md](https://github.com/iliketocode2/OpenUI-Plugin/blob/main/THIRD_PARTY_NOTICES.md).

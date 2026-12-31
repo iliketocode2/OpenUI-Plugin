@@ -52,8 +52,8 @@ You need VS Code 1.96 or newer and an [Open WebUI](https://docs.openwebui.com) s
    ```bash
    code --install-extension iliketocode2.owui-agent
    ```
-2. **Connect.** Set **OWUI Agent › Base URL** to your server (for example `http://localhost:8080`), then run **OWUI Agent: Set API Key**. The key is kept in your operating system's keychain.
-3. **Build.** Open the **OWUI Agent** view (the chat bubble with `>UI`), pick a model and describe what you want.
+2. **Connect.** Open the **OWUI Agent** view (the chat bubble with `>UI`) and follow its steps: your server's address (for example `http://localhost:8080`), then your API key, which is kept in your operating system's keychain.
+3. **Build.** Pick a model and describe what you want.
 
 > [!TIP]
 > Using Ollama? Turn on the model's **Usage** capability in Open WebUI so the agent can track its context. The [setup guide](docs/SETUP.md) covers API keys, choosing a model, and private web search through SearXNG.
@@ -223,5 +223,7 @@ Releases are published from version tags by CI; see [docs/RELEASING.md](docs/REL
 OWUI Agent is in preview, and feedback helps a lot. [Report a bug or suggest an idea](https://github.com/iliketocode2/OpenUI-Plugin/issues/new/choose), especially if you use macOS or Linux. To contribute code, see [CONTRIBUTING.md](CONTRIBUTING.md). Small first tasks are labeled [`good first issue`](https://github.com/iliketocode2/OpenUI-Plugin/labels/good%20first%20issue). Report security problems privately; see [SECURITY.md](SECURITY.md). Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## License
+
+OWUI Agent is an independent project. It is not affiliated with or endorsed by Open WebUI.
 
 [MIT](LICENSE). Third-party licenses are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

@@ -2,7 +2,7 @@ import { render, type RefObject } from 'preact';
 import { memo } from 'preact/compat';
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'preact/hooks';
 import { isCommand } from '../../src/shared/commands';
-import { SOVEREIGNTY_NOTICE } from '../../src/shared/notice';
+import { SOVEREIGNTY_NOTICE, SOVEREIGNTY_SUMMARY } from '../../src/shared/notice';
 import type { AgentMode, HistoryEntry, QueuedMessage, ToWebview, TranscriptItem, ViewState } from '../../src/shared/protocol';
 import { post, returnFocusToComposer } from './api';
 import { codeOf, renderMarkdown } from './markdown';
@@ -10,6 +10,7 @@ import { CHARS_PER_OUTPUT_TOKEN, clock, extensionNow, formatTokens, replyProgres
 import { loadState, notePageState, saveState } from './viewMemory';
 import { HistoryPanel } from './History';
 import { ReviewCard, RewindControl } from './Review';
+import { SetupCard, needsSetup } from './Setup';
 import { SummaryCard } from './Summary';
 import { QuestionCard, TodoPanel } from './Question';
 import { ToolCard } from './ToolCard';
@@ -106,12 +107,13 @@ function App() {
   }, [busy, state]);
 
   if (!state) return <div class="loading">Loading…</div>;
+  const setup = needsSetup(state.connection);
 
   return (
     <div class="app">
-      <Header state={state} />
+      {(!setup || state.models.length > 0) && <Header state={state} />}
+      {setup ? <SetupCard connection={state.connection} /> : <Connection state={state} />}
       {!state.noticeAcknowledged && <Notice />}
-      <Connection state={state} />
       {history.open ? (
         <HistoryPanel
           entries={history.entries}
@@ -120,7 +122,7 @@ function App() {
           onClose={closeHistory}
         />
       ) : (
-        <Transcript items={state.transcript} busy={busy} planReady={planReady(state)} warming={state.warmUp?.status === 'warming'} />
+        <Transcript items={state.transcript} setup={setup} busy={busy} planReady={planReady(state)} warming={state.warmUp?.status === 'warming'} />
       )}
       <TodoPanel todos={state.todos} stale={!!state.todosStale && !busy} />
       <Composer
@@ -128,6 +130,7 @@ function App() {
         queued={state.queued ?? []}
         waitingForYou={busy && waiting}
         disabled={!state.selectedModel}
+        setup={setup}
         warming={state.warmUp?.status === 'warming'}
         mode={state.mode}
         pastMessages={pastMessages}
@@ -299,11 +302,15 @@ function ContextMeter({ state }: { state: ViewState }) {
 function Notice() {
   return (
     <section class="notice" aria-labelledby="notice-title">
-      <h2 id="notice-title">Data sovereignty</h2>
-      {SOVEREIGNTY_NOTICE.map((p, i) => (
-        <p key={i}>{p}</p>
-      ))}
-      <button class="btn" onClick={() => post({ type: 'acknowledgeNotice' })}>
+      <h2 id="notice-title">Where your data goes</h2>
+      <p>{SOVEREIGNTY_SUMMARY}</p>
+      <details>
+        <summary>Learn more</summary>
+        {SOVEREIGNTY_NOTICE.map((p, i) => (
+          <p key={i}>{p}</p>
+        ))}
+      </details>
+      <button class="btn btn-secondary" onClick={() => post({ type: 'acknowledgeNotice' })}>
         Got it
       </button>
     </section>
@@ -321,15 +328,15 @@ function Connection({ state }: { state: ViewState }) {
       )}
       {c.status === 'error' && (
         <div class="banner banner-error" role="alert">
-          <p>{c.baseUrlError ?? c.error}</p>
+          <p>{c.error}</p>
           <div class="actions">
-            {(!c.hasKey || c.keyRejected) && (
+            {c.keyRejected && (
               <button class="btn" onClick={() => post({ type: 'setApiKey' })}>
-                {c.keyRejected ? 'Replace API key' : 'Set API key'}
+                Replace API key
               </button>
             )}
-            <button class="btn btn-secondary" onClick={() => post({ type: 'openSettings' })}>
-              Open settings
+            <button class="btn btn-secondary" onClick={() => post({ type: 'setBaseUrl' })}>
+              Change server address
             </button>
             <button class="btn btn-secondary" onClick={() => post({ type: 'refreshModels' })}>
               Retry
@@ -365,7 +372,7 @@ function planReady(state: ViewState): boolean {
   return last?.kind === 'assistant' && !last.streaming && !last.stopped && !!last.text.trim();
 }
 
-function Transcript({ items, busy, planReady, warming }: { items: TranscriptItem[]; busy: boolean; planReady: boolean; warming: boolean }) {
+function Transcript({ items, setup, busy, planReady, warming }: { items: TranscriptItem[]; setup: boolean; busy: boolean; planReady: boolean; warming: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const onScroll = () => {
@@ -386,7 +393,7 @@ function Transcript({ items, busy, planReady, warming }: { items: TranscriptItem
   };
   return (
     <main class="transcript" ref={ref} onScroll={onScroll} onClick={onClick} aria-label="Conversation" tabIndex={0}>
-      {!items.length && <p class="empty">Ask a question to start.</p>}
+      {!items.length && !setup && <p class="empty">Ask a question to start.</p>}
       {items.map((item) => (
         <Item key={item.id} item={item} busy={busy} warming={warming} />
       ))}
@@ -570,6 +577,7 @@ function Composer({
   queued,
   waitingForYou,
   disabled,
+  setup,
   warming,
   mode,
   pastMessages,
@@ -582,6 +590,8 @@ function Composer({
   /** An approval or question is open, so the agent's next step waits for the user's answer first. */
   waitingForYou: boolean;
   disabled: boolean;
+  /** The server address or API key is still missing. */
+  setup: boolean;
   warming: boolean;
   mode: AgentMode;
   /** The user's messages in the open conversation, oldest first. */
@@ -699,7 +709,9 @@ function Composer({
         rows={3}
         value={text}
         placeholder={
-          disabled
+          setup
+            ? 'Finish the setup above to start.'
+            : disabled
             ? 'No model to send to yet. Connect to Open WebUI and pick a model above.'
             : busy
             ? 'Steer the agent: your message is sent before its next step (Ctrl+Enter). Esc stops it.'

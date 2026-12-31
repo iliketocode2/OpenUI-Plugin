@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Guided setup.** The first time you open the chat view, it walks you through connecting: the server address, then the API key, then a model. Before, it showed a red error and sent you to the settings. A new command, **OWUI Agent: Set Server Address**, asks for the address and checks it as you type, and connection errors offer **Change server address**.
+- **"Set context size" on the "does not fit" error works.** The size you entered was saved without a model, so nothing changed. It's now saved for the selected model.
+- **The privacy notice is shorter and correct.** It said commands always ask for approval first; commands on your allowlist don't. The details are under **Learn more**.
+- **Implement this plan** lines up with the messages above it.
+
 ## 0.7.1 — 2026-12-01
 
 - **Playwright 1.65.1** drives the browser tool (it was 1.63.0). The browser still gets every Chrome feature Playwright 1.65 turns off, along with the extension's own privacy list.

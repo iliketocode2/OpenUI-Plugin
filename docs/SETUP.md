@@ -40,8 +40,10 @@ and, if you enable web search (section 5):
 
 ### Configure the extension
 
-1. **Settings → OWUI Agent → Base URL**: your Open WebUI address, e.g. `http://localhost:8080`. The extension sends network requests to this origin and nowhere else.
-2. Command Palette → **OWUI Agent: Set API Key** and paste the key. It is stored in your operating system's keychain via VS Code SecretStorage, never in `settings.json`.
+The **OWUI Agent** view walks you through these steps the first time. You can also run the commands from the Command Palette.
+
+1. **OWUI Agent: Set Server Address**: your Open WebUI address, e.g. `http://localhost:8080` (saved as the **Base URL** setting). The extension sends network requests to this origin and nowhere else.
+2. **OWUI Agent: Set API Key**: paste the key. It is stored in your operating system's keychain via VS Code SecretStorage, never in `settings.json`.
 3. The chat view should show your models. If not, the banner explains what failed.
 
 Use HTTPS if Open WebUI is not on the same machine; the panel warns about plain HTTP to a non-local address.
@@ -151,7 +153,7 @@ With your installed Chrome or Edge, the agent can open your dev server (for exam
 
 ## Troubleshooting connections
 
-- **"Set the address of your Open WebUI server first"**: set **OWUI Agent › Base URL**. There is no default.
+- **The view asks for a server address**: click **Set server address**, or set **OWUI Agent › Base URL**. There is no default.
 - **A certificate error with an HTTPS server whose certificate comes from your company's or your own certificate authority**: start VS Code with the environment variable `NODE_EXTRA_CA_CERTS` set to the path of that authority's certificate file (PEM), so the extension trusts it.
 - **You are behind an HTTP proxy**: the extension connects to Open WebUI directly and does not use proxy settings, so the server must be reachable without one (for example on your LAN or over a VPN).
 

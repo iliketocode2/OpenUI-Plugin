@@ -159,6 +159,84 @@ body {
   margin: 4px 0;
 }
 
+.notice details {
+  margin: 4px 0 8px;
+}
+
+.notice summary {
+  cursor: pointer;
+  color: var(--vscode-textLink-foreground);
+}
+
+.setup {
+  margin: 12px 10px 4px;
+}
+
+.setup h2 {
+  font-size: 1.1em;
+  margin: 0 0 10px;
+}
+
+.setup ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.setup-step {
+  display: flex;
+  gap: 8px;
+  padding-bottom: 12px;
+  color: var(--vscode-descriptionForeground);
+}
+
+.setup-current,
+.setup-done .setup-name {
+  color: var(--vscode-foreground);
+}
+
+.setup-mark {
+  flex: none;
+  width: 1.6em;
+  height: 1.6em;
+  line-height: 1.5em;
+  text-align: center;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  font-size: 0.9em;
+}
+
+.setup-current .setup-mark {
+  color: var(--vscode-button-foreground);
+  background: var(--vscode-button-background);
+  border-color: var(--vscode-button-background);
+}
+
+.setup-done .setup-mark {
+  color: var(--vscode-testing-iconPassed, var(--vscode-charts-green));
+}
+
+.setup-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.setup-name {
+  font-weight: 600;
+}
+
+.setup-name .link {
+  margin-left: 8px;
+}
+
+.setup-invalid {
+  color: var(--vscode-errorForeground);
+}
+
+.setup-text .btn {
+  margin-top: 6px;
+}
+
 .banner {
   margin: 6px 8px;
   padding: 6px 8px;
@@ -535,7 +613,7 @@ body.vscode-high-contrast .btn {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  margin: 4px 0 8px;
+  margin: 4px 10px 8px;
 }
 
 .tool-time {

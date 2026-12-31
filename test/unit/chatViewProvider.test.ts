@@ -50,7 +50,7 @@ function setup() {
     ensureConnected: async () => undefined,
     listHistory: async () => listener?.history([], ''),
   };
-  const provider = new ChatViewProvider({ path: '/ext' } as never, controller as never, { setApiKey: async () => undefined, openSettings: async () => undefined });
+  const provider = new ChatViewProvider({ path: '/ext' } as never, controller as never, { setBaseUrl: async () => undefined, setApiKey: async () => undefined, openSettings: async () => undefined });
   const v = fakeView();
   provider.resolveWebviewView(v.view as never);
   return { provider, ...v };
