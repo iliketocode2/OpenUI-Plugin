@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 — 2026-12-31
 
 - **Enter sends.** Enter now sends your message, or queues it while the agent works. **Ctrl+Enter, which used to send, now adds a new line** (Cmd+Enter on macOS), and so does Shift+Enter. Enter that accepts an input method's suggestion (Japanese, Chinese and others) doesn't send.
 - **A new look for the chat view**, still in your VS Code theme's colors. The header is one row: click the model's name to change the model, say it runs on infrastructure you control, turn Thinking on or off, or set the context size. Long model lists can be filtered. The agent's steps are plain rows, so the ones that wait for your approval stand out, and the time, speed and **Copy** are under each answer.
