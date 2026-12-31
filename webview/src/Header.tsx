@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { ModelView, ViewState } from '../../src/shared/protocol';
 import { post } from './api';
 import { Icon } from './icons';
@@ -38,7 +38,8 @@ function ModelMenu({ state, selected }: { state: ViewState; selected: ModelView 
     setFilter('');
     if (refocus) button.current?.focus();
   };
-  useEffect(() => {
+  // Before the browser paints: a key typed right after opening must reach the menu, not the button (a space would close it).
+  useLayoutEffect(() => {
     if (!open) return undefined;
     const panel = root.current?.querySelector('.menu');
     (panel?.querySelector<HTMLElement>('input[type="search"], [aria-current="true"]:not(:disabled)') ?? focusable(panel)[0])?.focus();

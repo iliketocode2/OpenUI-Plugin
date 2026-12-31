@@ -630,6 +630,17 @@ describe('model menu', () => {
     expect(await posted('stop')).toEqual([]);
   });
 
+  it('moves the focus into the menu before the next key can arrive', async () => {
+    await send({ type: 'state', state: withModels(12) });
+    // Checked before the browser paints: keys typed until then would go to the button, where a space closes the menu.
+    const label = await page.evaluate(async () => {
+      document.getElementById('model')!.click();
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+      return document.activeElement?.getAttribute('aria-label');
+    });
+    expect(label).toBe('Filter models');
+  });
+
   it('filters a long list', async () => {
     await send({ type: 'state', state: withModels(3) });
     await page.click('#model');
