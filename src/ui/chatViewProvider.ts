@@ -25,7 +25,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   constructor(
     private readonly extensionUri: vscode.Uri,
     private readonly controller: AgentController,
-    private readonly commands: { setApiKey(): Promise<void>; openSettings(): Promise<void> },
+    private readonly commands: { setBaseUrl(): Promise<void>; setApiKey(): Promise<void>; openSettings(): Promise<void> },
   ) {
     controller.setListener({
       state: (state) => {
@@ -142,6 +142,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         return;
       case 'implementPlan':
         await this.controller.implementPlan();
+        return;
+      case 'setBaseUrl':
+        await this.commands.setBaseUrl();
         return;
       case 'setApiKey':
         await this.commands.setApiKey();

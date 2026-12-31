@@ -149,7 +149,7 @@ describe('chat view page', () => {
     await page.waitForSelector('.markdown');
     await page.waitForTimeout(300);
     expect(await page.evaluate(() => (window as unknown as { pwned?: number }).pwned)).toBeUndefined();
-    expect(await page.locator('img, svg, script:not([src])').count()).toBe(0);
+    expect(await page.locator('img, .markdown svg, script:not([src])').count()).toBe(0);
     expect(await page.locator('.markdown').first().innerText()).toContain('<script>window.pwned = 1</script>');
     for (const link of await page.locator('.markdown a').all()) await link.click();
     expect((await posted('openLink')).map((m) => m.href)).toEqual(['https://example.com/']);
@@ -185,7 +185,7 @@ describe('chat view page', () => {
     await send({ type: 'state', state: { ...viewState([]), warmUp: { status: 'failed', modelId: 'm', startedAt: Date.now(), error: 'HTTP 503' } } });
     await expect.poll(async () => chip.textContent()).toBe('Warm-up failed');
     expect(await chip.getAttribute('title')).toContain('HTTP 503');
-    expect(await page.getAttribute('#prompt', 'placeholder')).toMatch(/^Ask anything/);
+    expect(await page.getAttribute('#prompt', 'placeholder')).toMatch(/^Describe a task/);
 
     await send({ type: 'state', state: viewState([]) });
     await expect.poll(async () => chip.count()).toBe(0);
@@ -363,7 +363,7 @@ describe('chat view page', () => {
     await send({ type: 'state', state: viewState([user('u1', 'first message'), user('u2', 'second\nmessage')]) });
     await page.click('#prompt');
     await page.keyboard.type('third');
-    await page.keyboard.press('Control+Enter');
+    await page.keyboard.press('Enter');
     expect((await posted('send')).map((m) => m.text)).toEqual(['third']);
 
     await page.keyboard.type('my draft');
@@ -441,7 +441,7 @@ describe('chat view page', () => {
     // Resending a recalled message keeps the draft in the history, just below the resent message.
     await caretTo('start');
     await page.keyboard.press('ArrowUp');
-    await page.keyboard.press('Control+Enter');
+    await page.keyboard.press('Enter');
     expect((await posted('send')).map((m) => m.text)).toEqual(['old question']);
     await page.keyboard.press('ArrowUp');
     await page.keyboard.press('ArrowUp');
@@ -474,8 +474,189 @@ describe('chat view page', () => {
   });
 });
 
+describe('first run', () => {
+  const unconnected = (connection: Partial<ViewState['connection']>): ViewState => {
+    const { selectedModel: _none, ...state } = viewState([]);
+    return { ...state, models: [], sovereignty: 'none', connection: { baseUrl: '', insecure: false, hasKey: false, status: 'error', ...connection } };
+  };
+  const primaries = () => page.locator('.setup .btn').allTextContents();
+
+  it('asks for the address, then the key, with one button at a time and no error', async () => {
+    await send({ type: 'state', state: unconnected({ baseUrlError: 'Set the address of your Open WebUI server first.' }) });
+    await page.waitForSelector('.setup');
+    expect(await primaries()).toEqual(['Set server address']);
+    expect(await page.locator('[role="alert"]').count()).toBe(0);
+    expect(await page.getAttribute('#prompt', 'placeholder')).toBe('Finish the setup above to start.');
+    await page.getByRole('button', { name: 'Set server address' }).click();
+    expect(await posted('setBaseUrl')).toHaveLength(1);
+
+    await send({ type: 'state', state: unconnected({ baseUrl: 'http://localhost:8080', error: 'No API key is set.' }) });
+    await expect.poll(primaries).toEqual(['Set API key']);
+    expect(await page.textContent('.setup-done')).toContain('http://localhost:8080');
+    await page.getByRole('button', { name: 'Set API key' }).click();
+    expect(await posted('setApiKey')).toHaveLength(1);
+    await page.getByRole('button', { name: 'Change server address' }).click();
+    expect(await posted('setBaseUrl')).toHaveLength(2);
+
+    await send({ type: 'state', state: viewState([]) });
+    await expect.poll(() => page.locator('.setup').count()).toBe(0);
+    expect(await page.locator('#model').count()).toBe(1);
+  });
+
+  it('says what is wrong with an address that is not one', async () => {
+    await send({ type: 'state', state: unconnected({ baseUrl: 'localhost:8080', hasKey: true, baseUrlError: 'The base URL must start with http:// or https://.' }) });
+    await expect.poll(() => page.locator('.setup-invalid').allTextContents()).toEqual(['The base URL must start with http:// or https://.']);
+    expect(await primaries()).toEqual(['Set server address']);
+  });
+
+  it('shows a server that cannot be reached as an error, with ways to fix it', async () => {
+    await send({ type: 'state', state: unconnected({ baseUrl: 'http://localhost:8080', hasKey: true, error: 'Connection refused.' }) });
+    await expect.poll(() => page.locator('.banner-error').textContent()).toContain('Connection refused.');
+    expect(await page.locator('.setup').count()).toBe(0);
+    await page.getByRole('button', { name: 'Change server address' }).click();
+    await page.getByRole('button', { name: 'Retry' }).click();
+    expect([(await posted('setBaseUrl')).length, (await posted('refreshModels')).length]).toEqual([1, 1]);
+  });
+
+  it('keeps the privacy notice short, with the details one click away', async () => {
+    await send({ type: 'state', state: { ...viewState([]), noticeAcknowledged: false } });
+    const details = page.locator('.notice details p').last();
+    await page.waitForSelector('.notice');
+    expect(await details.isVisible()).toBe(false);
+    await page.getByText('Learn more').click();
+    expect(await details.textContent()).toContain('unless you added them to your allowlist');
+    await page.getByRole('button', { name: 'Got it' }).click();
+    expect(await posted('acknowledgeNotice')).toHaveLength(1);
+  });
+});
+
+describe('message box keys', () => {
+  it('sends with Enter, and adds a new line at the cursor with Ctrl+Enter, Cmd+Enter or Shift+Enter', async () => {
+    await send({ type: 'state', state: viewState([]) });
+    await page.click('#prompt');
+    await page.keyboard.type('onetwo');
+    for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('Control+Enter');
+    expect(await page.inputValue('#prompt')).toBe('one\ntwo');
+    await page.keyboard.press('Shift+Enter');
+    await page.keyboard.press('Meta+Enter');
+    await page.keyboard.type('x');
+    expect(await page.inputValue('#prompt')).toBe('one\n\n\nxtwo');
+    expect(await posted('send')).toEqual([]);
+    await page.keyboard.press('Enter');
+    expect(await posted('send')).toEqual([{ type: 'send', text: 'one\n\n\nxtwo' }]);
+    expect(await page.inputValue('#prompt')).toBe('');
+    // Nothing typed: Enter neither sends nor leaves an empty line behind.
+    await page.keyboard.press('Enter');
+    expect(await posted('send')).toHaveLength(1);
+    expect(await page.inputValue('#prompt')).toBe('');
+  });
+
+  it('does not send when Enter accepts what an input method suggests', async () => {
+    await send({ type: 'state', state: viewState([]) });
+    await page.fill('#prompt', 'にほんご');
+    const enter = (isComposing: boolean) =>
+      page.evaluate((c) => document.getElementById('prompt')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: c, bubbles: true, cancelable: true })), isComposing);
+    // True: the page left the key to the input method.
+    expect(await enter(true)).toBe(true);
+    expect(await posted('send')).toEqual([]);
+    expect(await enter(false)).toBe(false);
+    expect(await posted('send')).toHaveLength(1);
+  });
+});
+
+describe('empty conversation', () => {
+  it('offers example tasks that fill the message box without sending, and goes away with the first message', async () => {
+    await send({ type: 'state', state: viewState([]) });
+    await page.getByRole('button', { name: 'Run the tests and fix any that fail' }).click();
+    expect(await page.inputValue('#prompt')).toBe('Run the tests and fix any that fail.');
+    expect(await page.evaluate(() => document.activeElement?.id)).toBe('prompt');
+    // The command goes in front of what is there: it only works at the start. Twice is the same as once.
+    await page.getByRole('button', { name: 'Plan a change before making it' }).click();
+    await page.getByRole('button', { name: 'Plan a change before making it' }).click();
+    await expect.poll(() => page.inputValue('#prompt')).toBe('/plan Run the tests and fix any that fail.');
+    expect(await posted('send')).toEqual([]);
+    await send({ type: 'state', state: viewState([{ id: 'u1', kind: 'user', text: 'hi', ts: 1 }]) });
+    await expect.poll(() => page.locator('.welcome').count()).toBe(0);
+    expect(await page.getByRole('article', { name: 'You' }).count()).toBe(1);
+  });
+});
+
+describe('model menu', () => {
+  const withModels = (n: number, busy = false): ViewState => {
+    const state = viewState([], busy);
+    return { ...state, models: Array.from({ length: n }, (_, i) => ({ ...state.models[0]!, id: i ? `m${i}` : 'm', name: i ? `Model ${i}` : 'Model' })) };
+  };
+  const focused = () => page.evaluate(() => document.activeElement?.textContent?.trim() || document.activeElement?.getAttribute('aria-label'));
+
+  it('chooses a model by keyboard, and only when one is picked', async () => {
+    await send({ type: 'state', state: withModels(3) });
+    await page.locator('#model').focus();
+    await page.keyboard.press('Enter');
+    await expect.poll(focused).toBe('Model');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowDown');
+    expect(await focused()).toBe('Model 2');
+    expect(await posted('selectModel')).toEqual([]);
+    await page.keyboard.press('Enter');
+    expect(await posted('selectModel')).toEqual([{ type: 'selectModel', id: 'm2' }]);
+    expect(await page.locator('.menu').count()).toBe(0);
+    expect(await page.evaluate(() => document.activeElement?.id)).toBe('model');
+  });
+
+  it('holds the settings of the selected model', async () => {
+    await send({ type: 'state', state: withModels(1) });
+    await page.click('#model');
+    await page.getByLabel(/Runs on infrastructure I control/).click();
+    await page.getByLabel(/Thinking/).click();
+    await page.getByRole('button', { name: /Context size/ }).click();
+    expect((await posted()).filter((m) => m.type.startsWith('setModel') || m.type === 'setContextSize')).toEqual([
+      { type: 'setModelLocal', id: 'm', local: false },
+      { type: 'setModelThinking', id: 'm', thinking: false },
+      { type: 'setContextSize', id: 'm' },
+    ]);
+    expect(await page.locator('.menu').count()).toBe(0);
+  });
+
+  it('closes with Esc or a click elsewhere without stopping the agent, and cannot change the model while it works', async () => {
+    await send({ type: 'state', state: withModels(2, true) });
+    await page.click('#model');
+    expect(await page.getByRole('button', { name: 'Model 1' }).isDisabled()).toBe(true);
+    await page.keyboard.press('Escape');
+    await expect.poll(() => page.locator('.menu').count()).toBe(0);
+    await page.click('#model');
+    await page.click('#prompt');
+    await expect.poll(() => page.locator('.menu').count()).toBe(0);
+    expect(await posted('stop')).toEqual([]);
+  });
+
+  it('moves the focus into the menu before the next key can arrive', async () => {
+    await send({ type: 'state', state: withModels(12) });
+    // Checked before the browser paints: keys typed until then would go to the button, where a space closes the menu.
+    const label = await page.evaluate(async () => {
+      document.getElementById('model')!.click();
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+      return document.activeElement?.getAttribute('aria-label');
+    });
+    expect(label).toBe('Filter models');
+  });
+
+  it('filters a long list', async () => {
+    await send({ type: 'state', state: withModels(3) });
+    await page.click('#model');
+    expect(await page.getByLabel('Filter models').count()).toBe(0);
+    await page.keyboard.press('Escape');
+    await send({ type: 'state', state: withModels(12) });
+    await page.click('#model');
+    await page.keyboard.type('model 11');
+    await expect.poll(() => page.locator('.menu-models .menu-item').allTextContents()).toEqual(['Model 11']);
+    await page.keyboard.type('x');
+    await expect.poll(() => page.textContent('.menu-models')).toBe('No models match.');
+  });
+});
+
 describe('steering while the agent works', () => {
-  it('queues a message with Ctrl+Enter or Queue while the agent works, and shows it with Edit and Remove', async () => {
+  it('queues a message with Enter or Queue while the agent works, and shows it with Edit and Remove', async () => {
     await send({ type: 'state', state: viewState([], true) });
     await page.click('#prompt');
     expect(await page.getAttribute('#prompt', 'placeholder')).toMatch(/Steer the agent/);
@@ -484,7 +665,7 @@ describe('steering while the agent works', () => {
     await page.keyboard.type('use tabs');
     await expect.poll(() => page.getByRole('button', { name: 'Queue', exact: true }).count()).toBe(1);
     expect(await page.getByRole('button', { name: 'Stop' }).count()).toBe(1);
-    await page.keyboard.press('Control+Enter');
+    await page.keyboard.press('Enter');
     expect(await posted('send')).toEqual([{ type: 'send', text: 'use tabs' }]);
     expect(await page.inputValue('#prompt')).toBe('');
     expect(await posted('stop')).toEqual([]);
@@ -506,7 +687,7 @@ describe('steering while the agent works', () => {
     expect(await page.textContent('.queued-note')).toBe('Sent once you answer the request above.');
     await page.click('#prompt');
     await page.keyboard.type('/compact');
-    await page.keyboard.press('Control+Enter');
+    await page.keyboard.press('Enter');
     expect(await posted('send')).toEqual([]);
     expect(await page.textContent('.composer .hint')).toBe('Commands work once the agent stops');
     expect(await page.getByRole('button', { name: 'Queue', exact: true }).isDisabled()).toBe(true);

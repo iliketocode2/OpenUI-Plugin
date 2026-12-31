@@ -1,6 +1,7 @@
 import * as os from 'node:os';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
+import { parseBaseUrl } from '../net/egress';
 import type { ModelOverride } from '../owui/models';
 
 const SECTION = 'owuiAgent';
@@ -44,6 +45,30 @@ export function readSettings(): Settings {
     browserExtraHosts: c.get<string[]>('browser.extraHosts', []),
     userSkillsDir: expandHome(c.get<string>('skills.userDir', '') || path.join(os.homedir(), '.owui-agent', 'skills')),
   };
+}
+
+/** Asks for the Open WebUI address and saves it in the user settings; the change reconnects (see onSettingsChanged). */
+export async function promptForBaseUrl(): Promise<void> {
+  const value = await vscode.window.showInputBox({
+    title: 'Open WebUI Server Address',
+    prompt: 'The address you open Open WebUI at in your browser. OWUI Agent sends its requests to this server only.',
+    value: readSettings().baseUrl,
+    placeHolder: 'http://localhost:8080',
+    ignoreFocusOut: true,
+    validateInput: baseUrlProblem,
+  });
+  if (value === undefined) return;
+  await vscode.workspace.getConfiguration(SECTION).update('baseUrl', value.trim(), vscode.ConfigurationTarget.Global);
+}
+
+function baseUrlProblem(value: string): string | undefined {
+  if (!value.trim()) return 'Enter the address of your Open WebUI server, for example http://localhost:8080.';
+  try {
+    parseBaseUrl(value);
+    return undefined;
+  } catch (e) {
+    return (e as Error).message;
+  }
 }
 
 export async function updateModelOverride(id: string, patch: Partial<ModelOverride>): Promise<void> {

@@ -4,7 +4,7 @@ import * as vscode from 'vscode';
 import { AgentController } from './agent/controller';
 import { installExampleSkill, openProjectMemory } from './commands/knowledge';
 import { ApiKeyStore } from './config/secrets';
-import { onSettingsChanged, readSettings } from './config/settings';
+import { onSettingsChanged, promptForBaseUrl, readSettings } from './config/settings';
 import { PersistentState } from './config/state';
 import { Egress } from './net/egress';
 import { OwuiClient } from './owui/client';
@@ -73,7 +73,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
   const openSettings = async () => {
     await vscode.commands.executeCommand('workbench.action.openSettings', `@ext:${context.extension.id}`);
   };
-  const provider = new ChatViewProvider(context.extensionUri, controller, { setApiKey, openSettings });
+  const provider = new ChatViewProvider(context.extensionUri, controller, { setBaseUrl: promptForBaseUrl, setApiKey, openSettings });
 
   context.subscriptions.push(
     keys,
@@ -81,6 +81,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     provider,
     vscode.window.registerWebviewViewProvider(ChatViewProvider.viewId, provider),
     vscode.workspace.registerTextDocumentContentProvider(DIFF_SCHEME, new DiffContentProvider(() => controller.diffs)),
+    vscode.commands.registerCommand('owuiAgent.setBaseUrl', promptForBaseUrl),
     vscode.commands.registerCommand('owuiAgent.setApiKey', setApiKey),
     vscode.commands.registerCommand('owuiAgent.clearApiKey', () => keys.clear()),
     vscode.commands.registerCommand('owuiAgent.newSession', () => controller.newSession()),

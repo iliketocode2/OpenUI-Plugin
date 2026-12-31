@@ -2,18 +2,19 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ApprovalDecision, TranscriptItem } from '../../src/shared/protocol';
 import { formatDuration } from '../../src/shared/format';
 import { post, returnFocusToComposer } from './api';
+import { Icon, type IconName } from './icons';
 import { forgetViewMemory, recallView, rememberView, useViewMemory, wasOpenAtLoad } from './viewMemory';
 
 type ToolItem = Extract<TranscriptItem, { kind: 'tool' }>;
 
-const STATUS: Record<ToolItem['status'], { icon: string; label: string }> = {
-  pending: { icon: '…', label: 'Preparing' },
-  'awaiting-approval': { icon: '?', label: 'Waiting for your approval' },
-  running: { icon: '◌', label: 'Running' },
-  done: { icon: '✓', label: 'Done' },
-  error: { icon: '✗', label: 'Failed' },
-  denied: { icon: '⊘', label: 'Denied' },
-  cancelled: { icon: '■', label: 'Canceled' },
+const STATUS: Record<ToolItem['status'], { icon: IconName | 'spinner'; label: string }> = {
+  pending: { icon: 'more', label: 'Preparing' },
+  'awaiting-approval': { icon: 'question', label: 'Waiting for your approval' },
+  running: { icon: 'spinner', label: 'Running' },
+  done: { icon: 'check', label: 'Done' },
+  error: { icon: 'cross', label: 'Failed' },
+  denied: { icon: 'denied', label: 'Denied' },
+  cancelled: { icon: 'stop', label: 'Canceled' },
 };
 
 function defaultOpen(item: ToolItem): boolean {
@@ -51,12 +52,12 @@ export function ToolCard({ item }: { item: ToolItem }) {
     <div class={`tool tool-${item.status}`}>
       <button class="tool-head" aria-expanded={hasBody ? open : undefined} onClick={() => hasBody && setOpen(!open)} disabled={!hasBody}>
         <span class={`tool-icon icon-${item.status}`} role="img" aria-label={s.label} title={s.label}>
-          {s.icon}
+          {s.icon === 'spinner' ? <span class="spinner" /> : <Icon name={s.icon} />}
         </span>
-        <span class="tool-title">{item.title}</span>
+        <ToolTitle title={item.title} />
         {item.exitCode !== undefined && item.exitCode !== null && item.exitCode !== 0 && <span class="tool-exit">exit {item.exitCode}</span>}
         <Timing item={item} />
-        {hasBody && <span class="chevron" aria-hidden="true">{open ? '▾' : '▸'}</span>}
+        {hasBody && <span class="chevron" aria-hidden="true"><Icon name={open ? 'chevronDown' : 'chevronRight'} /></span>}
       </button>
       {open && hasBody && (
         <div class="tool-body">
@@ -85,6 +86,21 @@ export function ToolCard({ item }: { item: ToolItem }) {
       )}
       {item.approval && item.status === 'awaiting-approval' && <Approval id={item.id} approval={item.approval} />}
     </div>
+  );
+}
+
+/** Titles read "what — result" (see the tools); the result is secondary. */
+function ToolTitle({ title }: { title: string }) {
+  const at = title.indexOf(' — ');
+  if (at === -1) return <span class="tool-title">{title}</span>;
+  return (
+    <span class="tool-title" title={title}>
+      {title.slice(0, at)}
+      <span class="tool-result">
+        <span class="sr-only"> — </span>
+        {title.slice(at + 3)}
+      </span>
+    </span>
   );
 }
 

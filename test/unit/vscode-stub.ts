@@ -30,3 +30,8 @@ export const commands = {
     commands.executed.push(id);
   },
 };
+
+/** Answers input boxes as if the user dismissed them; tests replace it to type something. */
+export const window = {
+  showInputBox: async (_options?: { value?: string; validateInput?: (v: string) => unknown }): Promise<string | undefined> => undefined,
+};
