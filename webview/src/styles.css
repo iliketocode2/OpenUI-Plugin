@@ -57,11 +57,12 @@ body {
 }
 
 .header {
+  position: relative;
   padding: 6px 8px;
   border-bottom: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, transparent));
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
 }
 
 .row {
@@ -69,30 +70,6 @@ body {
   align-items: center;
   gap: 6px;
   min-width: 0;
-}
-
-.meta {
-  justify-content: space-between;
-  flex-wrap: wrap;
-  font-size: 0.9em;
-  color: var(--vscode-descriptionForeground);
-}
-
-.model-select {
-  flex: 1;
-  min-width: 0;
-  color: var(--vscode-dropdown-foreground);
-  background: var(--vscode-dropdown-background);
-  border: 1px solid var(--vscode-dropdown-border, transparent);
-  padding: 2px 4px;
-  font: inherit;
-}
-
-.checkbox {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  cursor: pointer;
 }
 
 .badge {
@@ -135,11 +112,6 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-}
-
-.context meter {
-  width: 64px;
-  height: 8px;
 }
 
 .notice {
@@ -272,7 +244,7 @@ body {
   background: var(--vscode-button-background);
   border: 1px solid var(--vscode-button-border, transparent);
   padding: 3px 10px;
-  border-radius: 2px;
+  border-radius: 4px;
   cursor: pointer;
 }
 
@@ -294,11 +266,6 @@ body {
   background: var(--vscode-button-secondaryHoverBackground);
 }
 
-.btn-danger {
-  color: var(--vscode-button-foreground);
-  background: var(--vscode-errorForeground);
-}
-
 .transcript {
   flex: 1;
   min-height: 0;
@@ -308,16 +275,16 @@ body {
 }
 
 .msg {
-  padding: 6px 10px;
+  padding: 6px 12px;
   min-width: 0;
 }
 
-.msg + .msg {
-  border-top: 1px solid var(--vscode-widget-border, transparent);
-}
-
 .msg-user {
+  margin: 10px 8px 6px;
+  padding: 6px 10px 8px;
   background: var(--vscode-input-background);
+  border: 1px solid var(--vscode-widget-border, transparent);
+  border-radius: 6px;
 }
 
 .msg-head {
@@ -327,11 +294,6 @@ body {
   font-size: 0.85em;
   color: var(--vscode-descriptionForeground);
   margin-bottom: 2px;
-}
-
-.who {
-  font-weight: 600;
-  color: var(--vscode-foreground);
 }
 
 .tag {
@@ -446,19 +408,22 @@ body {
 }
 
 .composer textarea {
+  display: block;
   width: 100%;
-  resize: vertical;
-  min-height: 48px;
+  resize: none;
+  field-sizing: content;
+  min-height: 3.2em;
   max-height: 40vh;
   font: inherit;
+  line-height: 1.4;
   color: var(--vscode-input-foreground);
-  background: var(--vscode-input-background);
-  border: 1px solid var(--vscode-input-border, transparent);
-  padding: 4px 6px;
+  background: transparent;
+  border: none;
+  padding: 8px 10px 4px;
 }
 
 .composer textarea:focus {
-  outline: 1px solid var(--vscode-focusBorder);
+  outline: none;
 }
 
 .composer-actions {
@@ -473,7 +438,6 @@ body {
   color: var(--vscode-descriptionForeground);
 }
 
-body.vscode-high-contrast .msg + .msg,
 body.vscode-high-contrast .header,
 body.vscode-high-contrast .composer {
   border-color: var(--vscode-contrastBorder);
@@ -527,8 +491,8 @@ body.vscode-high-contrast .btn {
 }
 
 .tool {
-  margin: 2px 10px;
-  border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border, transparent));
+  margin: 0 8px;
+  border: 1px solid transparent;
   border-radius: 4px;
   min-width: 0;
 }
@@ -547,10 +511,6 @@ body.vscode-high-contrast .btn {
   cursor: pointer;
 }
 
-.tool-head:disabled {
-  cursor: default;
-}
-
 .tool-head:hover:not(:disabled) {
   background: var(--vscode-list-hoverBackground);
 }
@@ -561,14 +521,14 @@ body.vscode-high-contrast .btn {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: var(--vscode-editor-font-family);
-  font-size: 0.95em;
 }
 
 .tool-icon {
-  width: 1.1em;
-  text-align: center;
+  display: inline-flex;
   flex: none;
+  width: 16px;
+  justify-content: center;
+  color: var(--vscode-descriptionForeground);
 }
 
 .icon-done {
@@ -585,11 +545,6 @@ body.vscode-high-contrast .btn {
   font-weight: 700;
 }
 
-.icon-running {
-  display: inline-block;
-  animation: spin 1.2s linear infinite;
-}
-
 @keyframes spin {
   to {
     transform: rotate(360deg);
@@ -597,7 +552,6 @@ body.vscode-high-contrast .btn {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .icon-running,
   .spinner {
     animation: none;
   }
@@ -613,7 +567,7 @@ body.vscode-high-contrast .btn {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  margin: 4px 10px 8px;
+  margin: 4px 12px 8px;
 }
 
 .tool-time {
@@ -628,8 +582,9 @@ body.vscode-high-contrast .btn {
 }
 
 .tool-body {
-  padding: 4px 8px 6px;
-  border-top: 1px solid var(--vscode-widget-border, transparent);
+  margin-left: 11px;
+  padding: 2px 6px 6px 14px;
+  border-left: 1px solid var(--vscode-widget-border, var(--vscode-descriptionForeground));
 }
 
 .io {
@@ -847,11 +802,15 @@ body.vscode-high-contrast .btn {
 .mode-select {
   font: inherit;
   font-size: 0.9em;
-  color: var(--vscode-dropdown-foreground);
-  background: var(--vscode-dropdown-background);
-  border: 1px solid var(--vscode-dropdown-border, transparent);
-  padding: 1px 2px;
-  max-width: 50%;
+  color: var(--vscode-foreground);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  padding: 2px;
+  min-width: 0;
+  max-width: 60%;
+  field-sizing: content;
+  cursor: pointer;
 }
 
 .composer-actions {
@@ -860,10 +819,18 @@ body.vscode-high-contrast .btn {
 
 .composer-actions .hint {
   flex: 1;
+  min-width: 0;
   text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-body.vscode-high-contrast .tool,
+body.vscode-high-contrast .tool-awaiting-approval,
+body.vscode-high-contrast .msg-user,
+body.vscode-high-contrast .composer-box,
+body.vscode-high-contrast .menu,
+body.vscode-high-contrast .example,
 body.vscode-high-contrast .question {
   border-color: var(--vscode-contrastBorder);
 }
@@ -1273,7 +1240,7 @@ button.context:hover:not(:disabled) {
   font-size: 0.8em;
   padding: 1px 6px;
   border: 1px solid var(--vscode-button-border, var(--vscode-widget-border, transparent));
-  border-radius: 2px;
+  border-radius: 4px;
   color: var(--vscode-button-secondaryForeground);
   background: var(--vscode-button-secondaryBackground);
   cursor: pointer;
@@ -1286,4 +1253,315 @@ button.context:hover:not(:disabled) {
 .code-action:focus-visible {
   outline: 1px solid var(--vscode-focusBorder);
   outline-offset: 1px;
+}
+
+.icon {
+  flex: none;
+  display: block;
+}
+
+/* The model button and its menu. */
+.model {
+  flex: 1;
+  min-width: 0;
+}
+
+.model-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+  padding: 2px 4px;
+  font: inherit;
+  font-weight: 600;
+  color: var(--vscode-foreground);
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.model-button:hover:not(:disabled),
+.model-button[aria-expanded='true'],
+.mode-select:hover {
+  background: var(--vscode-toolbar-hoverBackground, var(--vscode-list-hoverBackground));
+}
+
+.model-button:disabled {
+  color: var(--vscode-descriptionForeground);
+  cursor: default;
+}
+
+.model-name,
+.menu-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+
+.menu {
+  position: absolute;
+  z-index: 10;
+  top: calc(100% - 2px);
+  left: 8px;
+  right: 8px;
+  max-width: 360px;
+  max-height: 70vh;
+  overflow-y: auto;
+  padding: 4px;
+  color: var(--vscode-menu-foreground, var(--vscode-foreground));
+  background: var(--vscode-menu-background, var(--vscode-editorWidget-background, var(--vscode-dropdown-background)));
+  border: 1px solid var(--vscode-menu-border, var(--vscode-widget-border, transparent));
+  border-radius: 6px;
+  box-shadow: 0 2px 8px var(--vscode-widget-shadow, transparent);
+}
+
+.menu-filter {
+  width: 100%;
+  margin-bottom: 4px;
+  padding: 3px 6px;
+  font: inherit;
+  color: var(--vscode-input-foreground);
+  background: var(--vscode-input-background);
+  border: 1px solid var(--vscode-input-border, transparent);
+  border-radius: 4px;
+}
+
+.menu-models {
+  list-style: none;
+  max-height: 34vh;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 4px 6px;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.menu-item:hover:not(:disabled),
+.menu-toggle:hover {
+  background: var(--vscode-list-hoverBackground);
+}
+
+.menu-item:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.menu-check {
+  flex: none;
+  width: 16px;
+}
+
+.menu-note {
+  margin: 0;
+  padding: 4px 6px;
+  font-size: 0.9em;
+  color: var(--vscode-descriptionForeground);
+}
+
+.menu-settings {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--vscode-menu-separatorBackground, var(--vscode-widget-border, transparent));
+}
+
+.menu-toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.menu-toggle input {
+  flex: none;
+  margin: 2px 0 0;
+  width: 16px;
+  accent-color: var(--vscode-button-background);
+}
+
+.menu-toggle small {
+  display: block;
+  color: var(--vscode-descriptionForeground);
+}
+
+.menu-context {
+  justify-content: space-between;
+  padding-left: 28px;
+}
+
+/* How full the context is. */
+.ring {
+  flex: none;
+}
+
+.ring-track {
+  stroke: currentColor;
+  opacity: 0.25;
+}
+
+.ring-used {
+  stroke: var(--vscode-progressBar-background, var(--vscode-focusBorder));
+}
+
+.ring-high .ring-used {
+  stroke: var(--vscode-editorWarning-foreground, var(--vscode-charts-yellow));
+}
+
+.context-label {
+  font-size: 0.9em;
+  white-space: nowrap;
+  color: var(--vscode-descriptionForeground);
+}
+
+/* An empty conversation. */
+.welcome {
+  max-width: 420px;
+  margin: 0 auto;
+  padding: 32px 16px 16px;
+  text-align: center;
+}
+
+.welcome .logo {
+  color: var(--vscode-descriptionForeground);
+}
+
+.welcome h2 {
+  margin: 8px 0 4px;
+  font-size: 1.25em;
+  font-weight: 600;
+}
+
+.welcome p {
+  margin: 0 0 16px;
+  color: var(--vscode-descriptionForeground);
+}
+
+.welcome ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.example {
+  width: 100%;
+  padding: 7px 10px;
+  font: inherit;
+  text-align: left;
+  color: var(--vscode-foreground);
+  background: transparent;
+  border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border, transparent));
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.example:hover {
+  background: var(--vscode-list-hoverBackground);
+}
+
+/* A finished answer's time, speed and Copy, under it. */
+.msg-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: 0.85em;
+  color: var(--vscode-descriptionForeground);
+}
+
+.msg-foot .reply-stats {
+  font-size: inherit;
+}
+
+/* Tool steps are plain rows; only one that waits for the user is a box. */
+.tool-result {
+  margin-left: 6px;
+  color: var(--vscode-descriptionForeground);
+}
+
+.tool-head:disabled {
+  cursor: default;
+}
+
+.tool-head .chevron {
+  opacity: 0.6;
+}
+
+.tool-awaiting-approval {
+  margin: 6px 8px;
+  border-color: var(--vscode-focusBorder);
+  border-radius: 6px;
+}
+
+.tool-awaiting-approval .tool-body {
+  margin-left: 0;
+  padding-left: 8px;
+  border-left: none;
+}
+
+.tool-awaiting-approval .approval {
+  border-radius: 4px;
+}
+
+.todo-icon .icon {
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+}
+
+/* The message box and its controls, as one field. */
+.composer-box {
+  background: var(--vscode-input-background);
+  border: 1px solid var(--vscode-input-border, var(--vscode-widget-border, transparent));
+  border-radius: 6px;
+}
+
+.composer-box:has(textarea:focus) {
+  border-color: var(--vscode-focusBorder);
+}
+
+.composer-box .composer-actions {
+  margin: 0;
+  padding: 2px 6px 6px;
+}
+
+.btn-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+}
+
+/* Narrow sidebars: keep the controls, drop what only explains them. */
+@media (max-width: 300px) {
+  .context-label,
+  .composer-actions .hint {
+    display: none;
+  }
+
+  .composer-actions {
+    justify-content: space-between;
+  }
 }

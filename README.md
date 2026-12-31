@@ -92,7 +92,7 @@ OWUI Agent doesn't run models and needs no cloud account. It sends each request,
 - **Local browser** *(opt-in)*: opens your dev server in your own Chrome or Edge to take screenshots, read the page and console, click and type. Local dev servers only.
 - **Private web search** *(opt-in)*: through your Open WebUI, ideally backed by your own SearXNG. You approve every query.
 - **History**: search, resume, rename and export past conversations (Markdown or JSON).
-- **Accessible**: follows your theme, including high contrast, and works fully from the keyboard: `Ctrl+Enter` sends (or queues while the agent works), `Up`/`Down` recall earlier messages, `Esc` stops, and `Ctrl+Shift+Alt+K` (`Cmd+Alt+K` on macOS) adds the selection to the chat.
+- **Accessible**: follows your theme, including high contrast, and works fully from the keyboard: `Enter` sends (or queues while the agent works), `Ctrl+Enter` or `Shift+Enter` adds a new line, `Up`/`Down` recall earlier messages, `Esc` stops, and `Ctrl+Shift+Alt+K` (`Cmd+Alt+K` on macOS) adds the selection to the chat.
 
 <details>
 <summary>Permission modes in detail</summary>
@@ -150,7 +150,7 @@ The browser tool uses a throwaway profile, blocks every request to a non-local h
 ## Good to know
 
 - **The model matters most.** Recent Qwen, Llama 3.1+ or Mistral models with tool calling work well; models under about 7B parameters often lose track of multi-step tasks.
-- **CPU-only machines are slow**: each step can take minutes. Turning off **Thinking** in the header helps a lot.
+- **CPU-only machines are slow**: each step can take minutes. Turning off **Thinking** in the model menu helps a lot.
 - **The safety checks are a guardrail, not a sandbox.** Read approvals before you allow them.
 - **Rewind covers the agent's own edits**, not files that commands changed (installs, generators, `rm`). Use Git for those.
 - **Ending a session stops the servers the agent's commands left running.** Starting a new session, opening another from history or closing VS Code stops what the agent started with `start_process` that is still running, and anything a command left running in the background that still holds its output (`npm run dev &`, `start /b`), so nothing keeps holding a port. A program a command started fully on its own is left alone, so you don't lose work in it: a browser window or document it opened, a daemon such as Gradle or adb, or a process started with `nohup`, `Start-Process` or with its output redirected to a file. To stop one of those, close it yourself. To keep a server running after the session, start it yourself in a terminal.

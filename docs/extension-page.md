@@ -24,7 +24,7 @@ What the extension cannot guarantee:
 
 - **Chat panel** with streaming Markdown, code highlighting, collapsible reasoning, timestamps and a context-usage meter.
 - **Steer while it works.** Send a message while the agent is busy, without stopping it. It waits above the message box, where you can edit or remove it, and reaches the agent before its next step.
-- **Live progress.** While a reply is on its way, it shows what it waits for (the model loading, or reading the request), a clock, and what the model is doing (thinking, writing, writing a tool call) with its speed in tokens per second. Afterwards its header shows the time taken.
+- **Live progress.** While a reply is on its way, it shows what it waits for (the model loading, or reading the request), a clock, and what the model is doing (thinking, writing, writing a tool call) with its speed in tokens per second. Afterwards the line under it shows the time taken.
 - **Code blocks you can use.** Every complete fenced code block in a finished answer has **Copy** and **Insert at cursor**, which puts the code where your cursor is in the editor.
 - **Agent loop** with tools to read, list, find and search files (ripgrep), write and edit files, run commands (Git Bash, PowerShell, cmd, bash, zsh), manage background processes (dev servers), view images, keep a task list, and ask you questions.
 - **Permission modes:**
@@ -42,7 +42,7 @@ What the extension cannot guarantee:
 - **Context management.** The context size (16k by default, or what you or Open WebUI set) is sent to Ollama as `num_ctx` with every request, so the model always runs with the size the extension plans for. Token usage is tracked per model. Prompts that would not fit are compacted automatically (old tool output first, then a model-written summary, and as a last resort the newest tool output is shortened), or on demand with `/compact`. Truncation by the server is detected and reported.
 - **Fast on slow hardware.** The instructions and tool list stay byte-identical for the whole session (the task list, permission mode and memory updates go into the conversation instead), so Ollama can reuse its prompt cache instead of re-reading the conversation on every step.
 - **History.** Conversations are saved locally. Search, resume, rename, delete and export them (Markdown or JSON) from the History view.
-- **Accessible, theme-aware UI.** Follows your VS Code theme (light, dark, high contrast) and is fully keyboard accessible: `Ctrl+Enter` sends (or queues a message for the agent's next step while it works), `Up`/`Down` recall earlier messages, `Esc` stops, and **OWUI Agent: Add Selection to Chat** is bound to `Ctrl+Shift+Alt+K` (`Cmd+Alt+K` on macOS).
+- **Accessible, theme-aware UI.** Follows your VS Code theme (light, dark, high contrast) and is fully keyboard accessible: `Enter` sends (or queues a message for the agent's next step while it works), `Ctrl+Enter` or `Shift+Enter` adds a new line, `Up`/`Down` recall earlier messages, `Esc` stops, and **OWUI Agent: Add Selection to Chat** is bound to `Ctrl+Shift+Alt+K` (`Cmd+Alt+K` on macOS).
 
 ## Requirements
 
@@ -82,7 +82,7 @@ For models served by Ollama, turn on the model's **Usage** capability in Open We
 ## Limitations
 
 - **Model quality.** Agent quality depends on the model. Small or heavily quantized models lose track of multi-step tasks.
-- **Slow hardware.** On CPU-only machines each step can take minutes; turning off a reasoning model's **Thinking** in the header helps a lot.
+- **Slow hardware.** On CPU-only machines each step can take minutes; turning off a reasoning model's **Thinking** in the model menu helps a lot.
 - **Command safety rules are a guardrail, not a sandbox.** The checks recognize common risky commands by their text. Review approvals carefully. Allow-listing a test or build runner (for example `npm test`) lets whatever the project defines as that script run without asking.
 - **Ending a session stops the servers the agent's commands left running.** Starting a new session, opening another from history or closing VS Code stops what the agent started with `start_process` that is still running, and anything a command left running in the background that still holds its output (`npm run dev &`, `start /b`), so nothing keeps holding a port. A program a command started fully on its own is left alone, so you don't lose work in it: a browser window or document it opened, a daemon such as Gradle or adb, or a process started with `nohup`, `Start-Process` or with its output redirected to a file. To stop one of those, close it yourself. To keep a server running after the session, start it yourself in a terminal.
 - **Rewind covers the agent's file edits only.** Files that commands create, change or delete (installs, generators, formatters, `rm`), files over 20 MB, and databases or services are not rewound. Use Git for anything you need to get back.

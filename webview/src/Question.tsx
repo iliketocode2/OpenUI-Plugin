@@ -1,6 +1,7 @@
 import { useEffect } from 'preact/hooks';
 import type { TodoItem, TranscriptItem } from '../../src/shared/protocol';
 import { post, returnFocusToComposer } from './api';
+import { Icon, type IconName } from './icons';
 import { forgetViewMemory, useViewMemory } from './viewMemory';
 
 type QuestionItem = Extract<TranscriptItem, { kind: 'question' }>;
@@ -89,7 +90,7 @@ export function QuestionCard({ item }: { item: QuestionItem }) {
   );
 }
 
-const TODO_ICON: Record<TodoItem['status'], string> = { pending: '○', in_progress: '◐', completed: '●' };
+const TODO_ICON: Record<TodoItem['status'], IconName> = { pending: 'circle', in_progress: 'half', completed: 'check' };
 
 export function TodoPanel({ todos, stale }: { todos: TodoItem[]; stale: boolean }) {
   if (!todos.length) return null;
@@ -105,7 +106,7 @@ export function TodoPanel({ todos, stale }: { todos: TodoItem[]; stale: boolean 
         {todos.map((t, i) => (
           <li key={i} class={`todo todo-${t.status}`}>
             <span class="todo-icon" aria-label={t.status.replace('_', ' ')} role="img">
-              {TODO_ICON[t.status]}
+              <Icon name={TODO_ICON[t.status]} />
             </span>
             <span>{t.content}</span>
           </li>

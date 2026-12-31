@@ -6,25 +6,31 @@ import { SOVEREIGNTY_NOTICE, SOVEREIGNTY_SUMMARY } from '../../src/shared/notice
 import type { AgentMode, HistoryEntry, QueuedMessage, ToWebview, TranscriptItem, ViewState } from '../../src/shared/protocol';
 import { post, returnFocusToComposer } from './api';
 import { codeOf, renderMarkdown } from './markdown';
-import { CHARS_PER_OUTPUT_TOKEN, clock, extensionNow, formatTokens, replyProgress, setExtensionClock } from './progress';
+import { CHARS_PER_OUTPUT_TOKEN, extensionNow, formatTokens, replyProgress, setExtensionClock } from './progress';
 import { loadState, notePageState, saveState } from './viewMemory';
+import { Header } from './Header';
 import { HistoryPanel } from './History';
+import { Icon } from './icons';
 import { ReviewCard, RewindControl } from './Review';
 import { SetupCard, needsSetup } from './Setup';
 import { SummaryCard } from './Summary';
 import { QuestionCard, TodoPanel } from './Question';
 import { ToolCard } from './ToolCard';
+import { Welcome } from './Welcome';
 import { reducer } from './state';
 import { IDLE, caretAllows, keepDraft, remember, step, type Recall } from './inputHistory';
 import { stripThinkTags } from '../../src/owui/reasoning';
 
+
+/** Adds text to the message box: after what is there, or in front of it (a command only works at the start). */
+type Insert = (text: string, atStart?: boolean) => void;
 
 function App() {
   const [state, dispatch] = useReducer(reducer, undefined);
   const [announcement, setAnnouncement] = useState('');
   const [history, setHistory] = useState<{ open: boolean; entries?: HistoryEntry[]; query: string }>({ open: false, query: '' });
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const insertRef = useRef<(text: string) => void>(() => undefined);
+  const insertRef = useRef<Insert>(() => undefined);
 
   useEffect(() => {
     const onMessage = (e: MessageEvent<ToWebview>) => {
@@ -122,7 +128,7 @@ function App() {
           onClose={closeHistory}
         />
       ) : (
-        <Transcript items={state.transcript} setup={setup} busy={busy} planReady={planReady(state)} warming={state.warmUp?.status === 'warming'} />
+        <Transcript items={state.transcript} setup={setup} onExample={(text, atStart) => insertRef.current(text, atStart)} busy={busy} planReady={planReady(state)} warming={state.warmUp?.status === 'warming'} />
       )}
       <TodoPanel todos={state.todos} stale={!!state.todosStale && !busy} />
       <Composer
@@ -144,118 +150,6 @@ function App() {
   );
 }
 
-function Header({ state }: { state: ViewState }) {
-  const selected = state.models.find((m) => m.id === state.selectedModel);
-  return (
-    <header class="header">
-      <div class="row">
-        <label class="sr-only" for="model">
-          Model
-        </label>
-        <select
-          id="model"
-          class="model-select"
-          value={state.selectedModel ?? ''}
-          disabled={!state.models.length || state.busy}
-          onChange={(e) => post({ type: 'selectModel', id: (e.target as HTMLSelectElement).value })}
-        >
-          {!state.models.length && <option value="">No models</option>}
-          {state.models.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.name}
-            </option>
-          ))}
-        </select>
-        <Sovereignty level={state.sovereignty} />
-        <WebBadge web={state.web} />
-        {state.warmUp && <WarmUpChip warm={state.warmUp} model={selected?.name ?? state.warmUp.modelId} />}
-      </div>
-      {selected && (
-        <div class="row meta">
-          <label class="checkbox" title="Check this only if the model runs on hardware or infrastructure you control.">
-            <input
-              type="checkbox"
-              checked={selected.local}
-              onChange={(e) => post({ type: 'setModelLocal', id: selected.id, local: (e.target as HTMLInputElement).checked })}
-            />
-            Runs on infrastructure I control
-          </label>
-          <label class="checkbox" title="Turning thinking off asks Ollama models to skip their reasoning phase. Much faster, but planning quality may drop.">
-            <input
-              type="checkbox"
-              checked={selected.thinking}
-              onChange={(e) => post({ type: 'setModelThinking', id: selected.id, thinking: (e.target as HTMLInputElement).checked })}
-            />
-            Thinking
-          </label>
-          <ContextMeter state={state} />
-        </div>
-      )}
-    </header>
-  );
-}
-
-function Sovereignty({ level }: { level: ViewState['sovereignty'] }) {
-  if (level === 'none') return null;
-  const local = level === 'local';
-  return (
-    <span
-      class={`badge ${local ? 'badge-ok' : 'badge-warn'}`}
-      title={
-        local
-          ? 'You marked this model as running on infrastructure you control. Prompts go only to your Open WebUI.'
-          : 'Prompts go only to your Open WebUI, but this model is not marked as local. It may be proxied to a cloud provider.'
-      }
-    >
-      <span aria-hidden="true">●</span> {local ? 'Local' : 'Unverified'}
-    </span>
-  );
-}
-
-const WEB_LABEL: Record<ViewState['web']['verification'], { text: (engine?: string) => string; ok: boolean; hint: string }> = {
-  verified: { text: () => 'Web: SearXNG ✓', ok: true, hint: 'Web search is on and Open WebUI reports a SearXNG engine. Queries still reach the internet through it; each one is shown to you first.' },
-  unverified: { text: () => 'Web: unverified', ok: false, hint: 'Web search is on, but the search engine Open WebUI uses could not be checked.' },
-  'other-engine': { text: (e) => `Web: ${e ?? 'third-party'}`, ok: false, hint: 'Open WebUI sends web searches to a third-party engine.' },
-  'disabled-on-server': { text: () => 'Web: off in Open WebUI', ok: false, hint: 'Web search is turned off in Open WebUI.' },
-  unavailable: { text: () => 'Web: unavailable', ok: false, hint: 'This Open WebUI version does not offer web search.' },
-};
-
-function WebBadge({ web }: { web: ViewState['web'] }) {
-  if (!web.enabled) return null;
-  const l = WEB_LABEL[web.verification];
-  return (
-    <span class={`badge ${l.ok ? 'badge-ok' : 'badge-warn'}`} title={[l.hint, web.detail].filter(Boolean).join(' ')}>
-      {l.text(web.engine)}
-    </span>
-  );
-}
-
-function WarmUpChip({ warm, model }: { warm: NonNullable<ViewState['warmUp']>; model: string }) {
-  const [now, setNow] = useState(() => extensionNow());
-  useEffect(() => {
-    if (warm.status !== 'warming') return undefined;
-    const timer = setInterval(() => setNow(extensionNow()), 1000);
-    return () => clearInterval(timer);
-  }, [warm.status, warm.startedAt]);
-  if (warm.status === 'failed') {
-    return (
-      <span class="badge badge-warn warmup" title={`Could not load ${model} in advance${warm.error ? `: ${warm.error}` : ''}. The first message may be slow.`}>
-        Warm-up failed
-      </span>
-    );
-  }
-  return (
-    <span
-      class="badge warmup warmup-active"
-      role="status"
-      title={`The server is loading ${model} and reading the agent's instructions, so the first reply does not have to wait for them. You can send a message now; it is answered when this finishes.`}
-    >
-      <span class="spinner" aria-hidden="true" />
-      Loading model… <span class="warmup-clock">{clock(now - warm.startedAt)}</span>
-    </span>
-  );
-}
-
 /** Whether a card waits for the user (an approval, a question), and the text of each user message. */
 function scanTranscript(transcript: readonly TranscriptItem[]): { waiting: boolean; userTexts: string[] } {
   let waiting = false;
@@ -273,30 +167,6 @@ function useStable(next: string[]): string[] {
   const prev = kept.current;
   if (prev !== next && (prev.length !== next.length || prev.some((v, i) => v !== next[i]))) kept.current = next;
   return kept.current;
-}
-
-function ContextMeter({ state }: { state: ViewState }) {
-  const u = state.usage;
-  if (!u) return null;
-  const pct = Math.min(100, Math.round((u.promptTokens / u.contextSize) * 100));
-  const model = state.models.find((m) => m.id === state.selectedModel);
-  const max = model?.maxContext ? ` The model supports up to ${model.maxContext.toLocaleString()}.` : '';
-  const title =
-    `${u.estimated ? 'About ' : ''}${u.promptTokens} of ${u.contextSize} tokens used (${pct}%). ` +
-    (u.contextSource === 'default'
-      ? `Default context size, sent to Ollama as num_ctx.${max} Click to change it.`
-      : u.contextSource === 'server'
-        ? `Context size from the model's parameters in Open WebUI, sent to Ollama as num_ctx.${max} Click to override it.`
-        : `Context size you set for this model, sent to Ollama as num_ctx.${max} Click to change it.`);
-  return (
-    <button class="context" title={title} aria-label={`Context: ${title}`} disabled={!model} onClick={() => model && post({ type: 'setContextSize', id: model.id })}>
-      <meter min={0} max={u.contextSize} low={u.contextSize * 0.6} high={u.contextSize * 0.8} optimum={0} value={u.promptTokens} aria-hidden="true" />
-      <span class="context-label">
-        {u.estimated ? '~' : ''}
-        {formatTokens(u.promptTokens)} / {formatTokens(u.contextSize)}
-      </span>
-    </button>
-  );
 }
 
 function Notice() {
@@ -372,7 +242,7 @@ function planReady(state: ViewState): boolean {
   return last?.kind === 'assistant' && !last.streaming && !last.stopped && !!last.text.trim();
 }
 
-function Transcript({ items, setup, busy, planReady, warming }: { items: TranscriptItem[]; setup: boolean; busy: boolean; planReady: boolean; warming: boolean }) {
+function Transcript({ items, setup, onExample, busy, planReady, warming }: { items: TranscriptItem[]; setup: boolean; onExample: Insert; busy: boolean; planReady: boolean; warming: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const onScroll = () => {
@@ -393,7 +263,7 @@ function Transcript({ items, setup, busy, planReady, warming }: { items: Transcr
   };
   return (
     <main class="transcript" ref={ref} onScroll={onScroll} onClick={onClick} aria-label="Conversation" tabIndex={0}>
-      {!items.length && !setup && <p class="empty">Ask a question to start.</p>}
+      {!items.length && !setup && <Welcome onPick={onExample} />}
       {items.map((item) => (
         <Item key={item.id} item={item} busy={busy} warming={warming} />
       ))}
@@ -421,7 +291,6 @@ const Item = memo(function Item({ item, busy, warming }: { item: TranscriptItem;
       return (
         <article class="msg msg-user" aria-label="You">
           <div class="msg-head">
-            <span class="who">You</span>
             <time>{time(item.ts)}</time>
             {item.checkpoint && <RewindControl itemId={item.id} disabled={busy} />}
           </div>
@@ -505,19 +374,6 @@ function AssistantItem({ item, warming }: { item: Extract<TranscriptItem, { kind
   const progress = replyProgress(item, item.streaming ? Math.max(now, extensionNow()) : now, warming);
   return (
     <article class="msg msg-assistant" aria-label="Assistant" aria-busy={item.streaming}>
-      <div class="msg-head">
-        <span class="who">Assistant</span>
-        <time>{time(item.ts)}</time>
-        {item.stopped && <span class="tag">Stopped</span>}
-        {!item.streaming && progress && (
-          <span class="reply-stats" title={progress.detail}>
-            {progress.label}
-            {progress.rate && ` · ${progress.rate}`}
-            <span class="sr-only">. {progress.detail}</span>
-          </span>
-        )}
-        {!item.streaming && item.text.trim() && <CopyButton text={item.text} />}
-      </div>
       {item.reasoning && (
         <details class="reasoning">
           <summary>{thinking ? 'Reasoning' : `Reasoning (${formatTokens(Math.round(item.reasoning.length / CHARS_PER_OUTPUT_TOKEN))} tokens approx.)`}</summary>
@@ -538,6 +394,20 @@ function AssistantItem({ item, warming }: { item: Extract<TranscriptItem, { kind
       )}
       {item.text && <div class="msg-body markdown" onClick={onCodeAction} dangerouslySetInnerHTML={{ __html: html }} />}
       {item.interrupted && <div class="interrupted">{item.interrupted}</div>}
+      {!item.streaming && (
+        <div class="msg-foot">
+          <time>{time(item.ts)}</time>
+          {item.stopped && <span class="tag">Stopped</span>}
+          {progress && (
+            <span class="reply-stats" title={progress.detail}>
+              {progress.label}
+              {progress.rate && ` · ${progress.rate}`}
+              <span class="sr-only">. {progress.detail}</span>
+            </span>
+          )}
+          {item.text.trim() && <CopyButton text={item.text} />}
+        </div>
+      )}
     </article>
   );
 }
@@ -564,6 +434,9 @@ function CopyButton({ text }: { text: string }) {
     </button>
   );
 }
+
+/** Shown on the hint under the message box; Shift+Enter works too. */
+const NEW_LINE_KEY = /Mac/i.test(navigator.platform) ? '⌘ Enter' : 'Ctrl+Enter';
 
 const MODES: { id: AgentMode; label: string; hint: string }[] = [
   { id: 'plan', label: 'Plan', hint: 'Read-only: the agent investigates, asks questions and replies with a plan. Switch mode when you want it implemented.' },
@@ -597,7 +470,7 @@ function Composer({
   /** The user's messages in the open conversation, oldest first. */
   pastMessages: string[];
   inputRef: RefObject<HTMLTextAreaElement>;
-  insertRef: RefObject<(text: string) => void>;
+  insertRef: RefObject<Insert>;
 }) {
   const saved = useMemo(() => loadState(), []);
   const [text, setText] = useState(saved.draft ?? '');
@@ -617,13 +490,14 @@ function Composer({
     }
     return out;
   }, [sent, pastMessages]);
-  insertRef.current = (insert: string) => {
+  insertRef.current = (insert, atStart) => {
     // Text added from the editor (or a rewind) belongs with what the user was writing, not with a message they were
     // only looking at in the history, so browsing goes back to the draft first.
     const shown = recall.current;
     recall.current = IDLE;
     setText((current) => {
       const prev = shown.index >= 0 ? shown.draft : current;
+      if (atStart) return prev.startsWith(insert) ? prev : `${insert}${prev}`;
       return prev && !prev.endsWith('\n') && !prev.endsWith(' ') ? `${prev}\n${insert}` : `${prev}${insert}`;
     });
     inputRef.current?.focus();
@@ -656,9 +530,13 @@ function Composer({
       box.value = next.text;
       box.setSelectionRange(at, at);
       setText(next.text);
-    } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+    } else if (e.key === 'Enter' && !e.isComposing) {
+      // Enter while an input method composes (Japanese, Chinese…) accepts its suggestion, so it is left alone.
+      if (e.shiftKey || e.altKey) return;
       e.preventDefault();
-      send();
+      // A text box ignores Ctrl+Enter by itself. execCommand is the one way to insert text that Undo can take back.
+      if (e.ctrlKey || e.metaKey) document.execCommand('insertText', false, '\n');
+      else send();
     } else if (e.key === 'Escape' && busy) {
       e.preventDefault();
       post({ type: 'stop' });
@@ -703,61 +581,71 @@ function Composer({
       <label class="sr-only" for="prompt">
         Message
       </label>
-      <textarea
-        id="prompt"
-        ref={inputRef}
-        rows={3}
-        value={text}
-        placeholder={
-          setup
-            ? 'Finish the setup above to start.'
-            : disabled
-            ? 'No model to send to yet. Connect to Open WebUI and pick a model above.'
-            : busy
-            ? 'Steer the agent: your message is sent before its next step (Ctrl+Enter). Esc stops it.'
-            : warming
-            ? 'The model is loading. You can send now; the reply starts once it has loaded.'
-            : 'Ask anything (Ctrl+Enter to send, /plan to plan first, /compact to shrink the context)'
-        }
-        onInput={(e) => {
-          // Editing a recalled message makes it the draft; Up starts again from the newest message. What the user was
-          // typing before they pressed Up would otherwise be lost, so it becomes the newest history entry.
-          const shown = recall.current;
-          if (shown.index >= 0) setSent((prev) => keepDraft(prev, shown));
-          recall.current = IDLE;
-          setText((e.target as HTMLTextAreaElement).value);
-        }}
-        onKeyDown={onKeyDown}
-      />
-      <div class="composer-actions">
-        <label class="sr-only" for="mode">
-          Permission mode
-        </label>
-        <select id="mode" class="mode-select" value={mode} title={currentMode.hint} onChange={(e) => post({ type: 'setMode', mode: (e.target as HTMLSelectElement).value as AgentMode })}>
-          {MODES.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.label}
-            </option>
-          ))}
-        </select>
-        <span class="hint">{busy ? (command ? 'Commands work once the agent stops' : 'Ctrl+Enter to queue, Esc to stop') : 'Ctrl+Enter to send'}</span>
-        {busy && (
-          <button
-            class="btn btn-danger"
-            onClick={() => {
-              post({ type: 'stop' });
-              // The button goes away when the agent stops; keep the keyboard in the message box, not on the page body.
-              returnFocusToComposer();
-            }}
-          >
-            Stop
-          </button>
-        )}
-        {(!busy || text.trim()) && (
-          <button class="btn" onClick={send} disabled={disabled || !text.trim() || (busy && command)} title={busy ? 'Sent to the agent before its next step, without stopping it' : undefined}>
-            {busy ? 'Queue' : 'Send'}
-          </button>
-        )}
+      <div class="composer-box">
+        <textarea
+          id="prompt"
+          ref={inputRef}
+          rows={2}
+          value={text}
+          placeholder={
+            setup
+              ? 'Finish the setup above to start.'
+              : disabled
+              ? 'No model to send to yet. Connect to Open WebUI and pick a model above.'
+              : busy
+              ? 'Steer the agent: your message is sent before its next step.'
+              : warming
+              ? 'The model is loading. You can send now; the reply starts once it has loaded.'
+              : 'Describe a task, or type /plan to plan it first'
+          }
+          onInput={(e) => {
+            // Editing a recalled message makes it the draft; Up starts again from the newest message. What the user was
+            // typing before they pressed Up would otherwise be lost, so it becomes the newest history entry.
+            const shown = recall.current;
+            if (shown.index >= 0) setSent((prev) => keepDraft(prev, shown));
+            recall.current = IDLE;
+            setText((e.target as HTMLTextAreaElement).value);
+          }}
+          onKeyDown={onKeyDown}
+        />
+        <div class="composer-actions">
+          <label class="sr-only" for="mode">
+            Permission mode
+          </label>
+          <select id="mode" class="mode-select" value={mode} title={currentMode.hint} onChange={(e) => post({ type: 'setMode', mode: (e.target as HTMLSelectElement).value as AgentMode })}>
+            {MODES.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.label}
+              </option>
+            ))}
+          </select>
+          <span class="hint">{busy ? (command ? 'Commands work once the agent stops' : 'Enter to queue, Esc to stop') : `${NEW_LINE_KEY} for a new line`}</span>
+          {busy && (
+            <button
+              class="btn btn-icon btn-secondary"
+              aria-label="Stop"
+              title="Stop the agent (Esc)"
+              onClick={() => {
+                post({ type: 'stop' });
+                // The button goes away when the agent stops; keep the keyboard in the message box, not on the page body.
+                returnFocusToComposer();
+              }}
+            >
+              <Icon name="stop" />
+            </button>
+          )}
+          {(!busy || text.trim()) && (
+            <button
+              class="btn btn-icon"
+              onClick={send}
+              disabled={disabled || !text.trim() || (busy && command)}
+              aria-label={busy ? 'Queue' : 'Send'}
+              title={busy ? 'Queue: sent to the agent before its next step, without stopping it' : 'Send'}
+            >
+              <Icon name="send" />
+            </button>
+          )}
+        </div>
       </div>
     </footer>
   );

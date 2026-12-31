@@ -60,7 +60,7 @@ For Ollama-backed models, set these in **Admin Panel → Settings → Models →
 | **Capabilities → Usage**: on | Lets the extension read token counts, calibrate its estimates and warn when a prompt was truncated. |
 | **Capabilities → Vision**: on (vision models only) | Lets the agent look at screenshots. |
 
-In the chat panel, tick **Runs on infrastructure I control** for models that really are local; this drives the sovereignty indicator. The **Thinking** toggle turns off a reasoning model's thinking phase (much faster on CPU, sometimes less careful).
+In the chat panel, click the model's name and tick **Runs on infrastructure I control** for models that really are local; this drives the sovereignty indicator. The **Thinking** toggle turns off a reasoning model's thinking phase (much faster on CPU, sometimes less careful).
 
 ### Hardware notes
 

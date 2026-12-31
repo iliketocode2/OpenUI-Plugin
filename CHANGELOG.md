@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Enter sends.** Enter now sends your message, or queues it while the agent works. **Ctrl+Enter, which used to send, now adds a new line** (Cmd+Enter on macOS), and so does Shift+Enter. Enter that accepts an input method's suggestion (Japanese, Chinese and others) doesn't send.
+- **A new look for the chat view**, still in your VS Code theme's colors. The header is one row: click the model's name to change the model, say it runs on infrastructure you control, turn Thinking on or off, or set the context size. Long model lists can be filtered. The agent's steps are plain rows, so the ones that wait for your approval stand out, and the time, speed and **Copy** are under each answer.
+- **Example tasks in an empty chat.** Click one to put it in the message box, then change it or send it.
 - **Guided setup.** The first time you open the chat view, it walks you through connecting: the server address, then the API key, then a model. Before, it showed a red error and sent you to the settings. A new command, **OWUI Agent: Set Server Address**, asks for the address and checks it as you type, and connection errors offer **Change server address**.
 - **"Set context size" on the "does not fit" error works.** The size you entered was saved without a model, so nothing changed. It's now saved for the selected model.
 - **The privacy notice is shorter and correct.** It said commands always ask for approval first; commands on your allowlist don't. The details are under **Learn more**.
