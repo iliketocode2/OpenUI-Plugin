@@ -339,7 +339,7 @@
     "smoke:web": "esbuild test/live/web.live.ts --bundle --external:playwright-core --platform=node --format=cjs --outfile=out/live/web.live.js --log-level=warning && node out/live/web.live.js"
   },
   "dependencies": {
-    "diff": "9.0.0",
+    "diff": "10.0.1",
     "highlight.js": "11.12.0",
     "markdown-it": "15.0.3",
     "playwright-core": "1.65.1",
