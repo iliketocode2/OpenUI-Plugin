@@ -347,16 +347,16 @@
   },
   "devDependencies": {
     "@types/mocha": "10.0.10",
-    "@types/node": "22.20.7",
+    "@types/node": "22.20.8",
     "@types/vscode": "1.96.0",
     "@vscode/test-electron": "3.1.0",
     "@vscode/vsce": "4.1.1",
     "esbuild": "0.28.2",
-    "eslint": "10.16.0",
-    "mocha": "11.8.0",
-    "ovsx": "1.4.0",
+    "eslint": "10.17.0",
+    "mocha": "11.8.2",
+    "ovsx": "1.5.0",
     "typescript": "6.0.3",
-    "typescript-eslint": "8.74.0",
+    "typescript-eslint": "8.79.0",
     "vitest": "5.1.2"
   }
 }
